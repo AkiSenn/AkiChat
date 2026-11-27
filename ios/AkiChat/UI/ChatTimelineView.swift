@@ -12,23 +12,35 @@ struct ChatTimelineView: View {
     @StateObject private var follow = ScrollFollowController()
     var body: some View {
         ScrollViewReader { proxy in
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .bottom) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if presentation.rows.isEmpty { welcome }
                         ForEach(presentation.rows) { cell in
                             LiveMessageRow(cell: cell, fontSize: fontSize, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).id(cell.id)
                         }
-                        Color.clear.frame(height: 1).id("latest")
-                    }.padding(20).background(ScrollMetricsReader(controller: follow))
+                        Color.clear.frame(height: 8).id("latest")
+                    }.padding(.horizontal, 16).padding(.vertical, 16).background(ScrollMetricsReader(controller: follow))
                 }
                 .onAppear { follow.resume(); DispatchQueue.main.async { proxy.scrollTo("latest", anchor: .bottom) } }
                 .onChange(of: presentation.sessionID) { _ in follow.resume(); proxy.scrollTo("latest", anchor: .bottom) }
                 .onChange(of: presentation.scrollRequest) { _ in follow.resume(); proxy.scrollTo("latest", anchor: .bottom) }
                 if !follow.following {
-                    IconButton(symbol: "arrow.down", label: "返回最新消息") {
+                    Button {
                         follow.resume(); withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo("latest", anchor: .bottom) }
-                    }.padding(16)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                            .frame(width: 38, height: 38)
+                            .background(BlurView())
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.primary.opacity(0.18), lineWidth: 0.75))
+                            .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("返回最新消息")
+                    .padding(.bottom, 8)
                 }
             }
         }

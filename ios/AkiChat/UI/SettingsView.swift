@@ -35,7 +35,7 @@ struct SettingsView: View {
                     }
                     Card {
                         Label("对话偏好", systemImage: "text.bubble").font(.headline)
-                        TextField("角色对话中的用户称呼（默认：旅行者）", text: Binding(get: { store.settings.options.roleplayUserName ?? "" }, set: { store.updateGlobalOption(\.roleplayUserName, Optional(String($0.prefix(60)))) }))
+                        TextField("角色对话中的用户称呼（默认：旅行者）", text: Binding(get: { store.settings.options.roleplayUserName ?? "" }, set: { store.updateGlobalOption(\.roleplayUserName, Optional(String($0.prefix(60)))) })).roundedInputStyle()
                         Text("仅用于角色卡 {{user}} 变量，不改变普通聊天。").font(.caption).foregroundColor(.secondary)
                         Text("应用默认 System Prompt").font(.caption).foregroundColor(.secondary)
                         TextEditor(text: setting(\.systemPrompt)).frame(height: 110).padding(6).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))

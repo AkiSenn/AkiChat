@@ -123,7 +123,9 @@ struct NumberPadTextField: UIViewRepresentable {
         let field = UITextField()
         field.placeholder = placeholder
         field.keyboardType = .numberPad
-        field.borderStyle = .roundedRect
+        field.borderStyle = .none
+        field.backgroundColor = .clear
+        field.textColor = .label
         field.font = UIFont.preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.delegate = context.coordinator

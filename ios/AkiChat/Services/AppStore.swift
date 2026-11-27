@@ -16,6 +16,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var modelIssues: [UUID: ModelDiscoveryIssue] = [:]
     var modelErrors: [UUID: String] { modelIssues.mapValues(\.message) }
     @Published private(set) var searchCredentialAvailable = false
+    @Published private(set) var hasConfiguredCredential = false
     @Published private(set) var generationStatus = ""
     @Published var notice: String?
     let chat = ChatPresentation()
@@ -160,6 +161,8 @@ final class AppStore: ObservableObject {
     private func refreshSearchCredential() {
         let ready = searchProvider.map { !((try? KeychainStore.read($0.apiKeyReference)) ?? "").isEmpty } ?? false
         if searchCredentialAvailable != ready { searchCredentialAvailable = ready }
+        let anyKey = providers.contains { !((try? KeychainStore.read($0.apiKeyReference)) ?? "").isEmpty }
+        if hasConfiguredCredential != anyKey { hasConfiguredCredential = anyKey }
     }
     func selectSearchProvider(_ id: UUID?) {
         guard !isGenerating else { return }

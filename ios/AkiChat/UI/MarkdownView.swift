@@ -173,35 +173,84 @@ struct MarkdownView: View {
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let size: Double
-    @State private var copied = false
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.block == rhs.block && lhs.size == rhs.size }
     var body: some View {
-                switch block.kind {
-                case .code(let language):
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(language.isEmpty ? "代码" : language).font(.caption).foregroundColor(.secondary)
-                            Spacer()
-                            Button {
-                                UIPasteboard.general.string = block.text
-                                copied = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                            } label: { Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc").font(.caption) }
-                        }
-                        ScrollView(.horizontal, showsIndicators: true) {
-                            Text(block.text).font(.system(size: CGFloat(max(12, size - 2)), design: .monospaced))
-                                .fixedSize(horizontal: true, vertical: true).padding(.bottom, 4)
-                        }
-                    }.padding(14).background(Theme.card).cornerRadius(12)
-                case .heading(let level): NativeRichText(text: block.text, size: size + Double(max(0, 4 - level)) * 2, bold: true, markdown: true)
-                case .quote:
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.5)).frame(width: 3)
-                        NativeRichText(text: block.text, size: size, color: .secondaryLabel, markdown: true)
-                    }
-                case .table: MarkdownTable(text: block.text, size: size)
-                case .paragraph: NativeRichText(text: block.text, size: size, markdown: true)
+        switch block.kind {
+        case .code(let language): CodeBlockView(language: language, text: block.text, size: size)
+        case .heading(let level): NativeRichText(text: block.text, size: size + Double(max(0, 4 - level)) * 2, bold: true, markdown: true)
+        case .quote:
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.6)).frame(width: 3)
+                NativeRichText(text: block.text, size: size, color: .secondaryLabel, markdown: true)
+            }
+        case .table: MarkdownTable(text: block.text, size: size)
+        case .paragraph: NativeRichText(text: block.text, size: size, markdown: true)
+        }
+    }
+}
+
+private struct CodeBlockView: View {
+    let language: String
+    let text: String
+    let size: Double
+    @State private var copied = false
+    @State private var expanded = false
+    private static let previewLimit = 20
+    private static let collapseThreshold = 26
+    private var lines: [Substring] { text.split(separator: "\n", omittingEmptySubsequences: false) }
+    private var isLong: Bool { lines.count > Self.collapseThreshold }
+    private var visibleText: String {
+        guard isLong && !expanded else { return text }
+        return lines.prefix(Self.previewLimit).joined(separator: "\n")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(language.isEmpty ? "代码" : language)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.secondary)
+                if lines.count > 1 {
+                    Text("\(lines.count) 行").font(.caption2).foregroundColor(.secondary.opacity(0.75))
                 }
+                Spacer()
+                copyButton
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.codeHeader)
+            Divider().opacity(0.35)
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(visibleText)
+                    .font(.system(size: CGFloat(max(12, size - 2)), design: .monospaced))
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(12)
+            }
+            if isLong {
+                Divider().opacity(0.35)
+                HStack {
+                    Button { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } } label: {
+                        Label(expanded ? "收起代码" : "展开全部（\(lines.count) 行）", systemImage: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption).foregroundColor(Theme.accent)
+                    }
+                    Spacer()
+                    copyButton
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Theme.codeHeader.opacity(0.7))
+            }
+        }
+        .background(Theme.codeBackground)
+        .cornerRadius(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.75))
+    }
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+        } label: {
+            Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.caption).foregroundColor(copied ? Theme.accent : .secondary)
+        }
     }
 }
 struct MarkdownTable: View {

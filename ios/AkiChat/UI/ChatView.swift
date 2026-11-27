@@ -6,8 +6,9 @@ struct ChatView: View {
     @State private var sheet: ChatSheet?
     @State private var editedText = ""
     @State private var showDrawer = false
+    @State private var drawerDrag: CGFloat = 0
     private enum ChatSheet: Identifiable {
-        case settings, providers, models, photos, advanced, thinking, search, characters, edit(Message)
+        case settings, providers, models, photos, advanced, thinking, search, characters, roleInfo(CharacterRecord), edit(Message)
         var id: String {
             switch self {
             case .settings: return "settings"
@@ -18,23 +19,57 @@ struct ChatView: View {
             case .thinking: return "thinking"
             case .search: return "search"
             case .characters: return "characters"
+            case .roleInfo(let card): return "role-" + card.id.uuidString
             case .edit(let message): return message.id.uuidString
             }
         }
     }
     var body: some View {
         ZStack(alignment: .leading) {
-        VStack(spacing: 0) {
-            header
-            Divider().opacity(0.3)
-            messageList
-            ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
-        }
-        if showDrawer {
-            Color.black.opacity(0.3).edgesIgnoringSafeArea(.all).onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } }
-            ConversationsView(onSelect: { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } }, onSettings: { showDrawer = false; sheet = .settings }, onCharacters: { showDrawer = false; sheet = .characters }).environmentObject(store)
-                .frame(width: min(350, UIScreen.main.bounds.width * 0.86)).background(Theme.background).transition(.move(edge: .leading))
-        }
+            VStack(spacing: 0) {
+                header
+                Divider().opacity(0.3)
+                ZStack(alignment: .leading) {
+                    messageList
+                    if !showDrawer {
+                        Color.clear.frame(width: 16).contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 20).onEnded { value in
+                                    if value.translation.width > 48 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                        withAnimation(.easeOut(duration: 0.22)) { showDrawer = true }
+                                    }
+                                }
+                            )
+                    }
+                }
+                ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
+            }
+            if showDrawer {
+                Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } }
+                ConversationsView(onSelect: { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } },
+                                  onSettings: { showDrawer = false; sheet = .settings },
+                                  onCharacters: { showDrawer = false; sheet = .characters })
+                    .environmentObject(store)
+                    .frame(width: min(350, UIScreen.main.bounds.width * 0.86))
+                    .background(Theme.drawerBackground.edgesIgnoringSafeArea(.all))
+                    .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
+                    .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
+                    .offset(x: min(0, drawerDrag))
+                    .gesture(
+                        DragGesture(minimumDistance: 16).onChanged { value in
+                            if value.translation.width < 0 { drawerDrag = value.translation.width }
+                        }.onEnded { value in
+                            if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
+                                withAnimation(.easeOut(duration: 0.2)) { showDrawer = false; drawerDrag = 0 }
+                            } else {
+                                withAnimation(.easeOut(duration: 0.2)) { drawerDrag = 0 }
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .leading))
+            }
         }
         .background(Theme.background.edgesIgnoringSafeArea(.all))
         .sheet(item: $sheet) { destination in
@@ -58,6 +93,16 @@ struct ChatView: View {
         case .thinking: ThinkingPanel().environmentObject(store)
         case .search: SearchPanel().environmentObject(store)
         case .characters: CharactersView(onStarted: { sheet = nil }).environmentObject(store)
+        case .roleInfo(let card):
+            NavigationView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        CharacterInformation(card: card)
+                        Text("当前角色对话用户称呼：\(CharacterPrompt.userName(store.settings))（可在“应用设置”中修改）。").font(.caption).foregroundColor(.secondary)
+                    }.padding(18)
+                }.background(Theme.background).navigationTitle("当前角色设定").navigationBarTitleDisplayMode(.inline)
+                    .navigationBarItems(trailing: Button("完成") { sheet = nil })
+            }.navigationViewStyle(StackNavigationViewStyle())
         case .photos:
             PhotoPicker(completion: { result in
                 switch result {
@@ -105,8 +150,11 @@ struct ChatView: View {
                 }.foregroundColor(.primary)
             }.accessibilityIdentifier("model-selector")
             Spacer(minLength: 0)
+            if let card = store.current?.character?.snapshot {
+                IconButton(symbol: "person.text.rectangle", label: "角色设定") { openPanel(.roleInfo(card)) }
+            }
             IconButton(symbol: "square.and.pencil", label: "新建对话") { store.newConversation() }
-        }.padding(.horizontal, 18).padding(.vertical, 12).background(Theme.background)
+        }.padding(.horizontal, 14).padding(.vertical, 10).background(Theme.background)
     }
     private var messageList: some View {
         ChatTimelineView(presentation: store.chat, fontSize: store.settings.fontSize,
@@ -117,18 +165,58 @@ struct ChatView: View {
                          thinkingExpected: ThinkingPolicy.active(store.provider, store.current))
     }
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Spacer().frame(height: 55)
-            Image(systemName: "sparkles").font(.system(size: 36)).foregroundColor(Theme.accent)
+        VStack(alignment: .leading, spacing: 18) {
+            Spacer().frame(height: 44)
+            Image(systemName: "sparkles").font(.system(size: 34)).foregroundColor(Theme.accent)
             Text("让想法，\n慢慢展开。").font(.system(.largeTitle, design: .rounded)).bold()
             Text("写作、探索、理解。\n从一个问题开始，留下有价值的对话。")
-                .foregroundColor(.secondary).font(.system(size: 16)).lineSpacing(6)
-            Button { sheet = .providers } label: {
-                Label("配置你的 API", systemImage: "slider.horizontal.3").padding(14)
-                    .background(Theme.card).cornerRadius(14)
-            }.accessibilityIdentifier("configure-api")
+                .foregroundColor(.secondary).font(.system(size: 15)).lineSpacing(5)
+            if store.hasConfiguredCredential {
+                VStack(alignment: .leading, spacing: 10) {
+                    quickPromptChip("帮我梳理一个复杂问题的思路", icon: "list.bullet.indent")
+                    quickPromptChip("润色一段中文表达，保留原意", icon: "wand.and.stars")
+                    quickPromptChip("逐行解释一段代码并找出潜在问题", icon: "chevron.left.slash.chevron.right")
+                }
+                HStack(spacing: 12) {
+                    Button { openPanel(.characters) } label: {
+                        Label("角色库", systemImage: "person.crop.square")
+                            .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(Theme.card).cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.5))
+                    }
+                    Button { openPanel(.providers) } label: {
+                        Label("管理 API", systemImage: "slider.horizontal.3")
+                            .font(.subheadline).foregroundColor(.secondary)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(Theme.card).cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.5))
+                    }.accessibilityIdentifier("configure-api")
+                }
+            } else {
+                Button { openPanel(.providers) } label: {
+                    HStack(spacing: 10) {
+                        Label("配置你的 API", systemImage: "slider.horizontal.3").font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                    }
+                    .padding(16).background(Theme.card).cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.hairline, lineWidth: 0.75))
+                }.accessibilityIdentifier("configure-api")
+            }
             Text("密钥保存在设备 Keychain，聊天记录保存在本机。").font(.caption).foregroundColor(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func quickPromptChip(_ text: String, icon: String) -> some View {
+        Button { store.setDraft(text) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundColor(Theme.accent)
+                Text(text).font(.subheadline).foregroundColor(.primary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .background(Theme.card).cornerRadius(13)
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.hairline, lineWidth: 0.5))
+        }.buttonStyle(PlainButtonStyle())
     }
     private var modelPicker: some View {
         ModelSelectionPanel(dismiss: { sheet = nil }).environmentObject(store)

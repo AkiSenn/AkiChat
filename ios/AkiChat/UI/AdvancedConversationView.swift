@@ -151,7 +151,7 @@ struct NumberField: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
             NumberPadTextField(placeholder: title, text: $text, onCommit: commit)
-                .frame(height: 38)
+                .frame(height: 22).roundedInputStyle()
                 .onChange(of: text) { new in if let number = Int(new), range.contains(number) { value = number } }
         }.onAppear { text = String(value) }.onChange(of: value) { text = String($0) }.onDisappear(perform: commit)
     }

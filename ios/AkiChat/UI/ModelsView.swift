@@ -105,8 +105,8 @@ struct ModelEditor: View {
     }
     private var basicCard: some View {
         Card {
-            TextField("模型 ID", text: $model.id).autocapitalization(.none).disableAutocorrection(true).disabled(!model.manual).accessibilityIdentifier("manual-model-id")
-            TextField("显示名称", text: $model.name)
+            TextField("模型 ID", text: $model.id).autocapitalization(.none).disableAutocorrection(true).disabled(!model.manual).roundedInputStyle().accessibilityIdentifier("manual-model-id")
+            TextField("显示名称", text: $model.name).roundedInputStyle()
             Stepper("排序权重：\(model.order)", value: $model.order, in: -100...100)
             Toggle("收藏", isOn: $model.favorite)
             OptionalNumberField(title: "覆盖上下文容量（留空使用元数据）", value: $model.contextWindowOverride, range: 1...4000000)
@@ -136,7 +136,7 @@ struct ModelEditor: View {
                 }.pickerStyle(SegmentedPickerStyle())
             }
             Text("推理强度档位覆盖（逗号分隔，留空使用元数据）").font(.caption).foregroundColor(.secondary)
-            TextField("例如：low, medium, high", text: $effortText).autocapitalization(.none).disableAutocorrection(true).textFieldStyle(RoundedBorderTextFieldStyle())
+            TextField("例如：low, medium, high", text: $effortText).autocapitalization(.none).disableAutocorrection(true).roundedInputStyle()
             HStack(spacing: 12) {
                 Button("套用 low/medium/high") { effortText = "low, medium, high" }.font(.caption)
                 if !effortText.isEmpty { Button("清除覆盖") { effortText = "" }.font(.caption).foregroundColor(.secondary) }
@@ -181,7 +181,7 @@ private struct OptionalNumberField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            NumberPadTextField(placeholder: title, text: $text, onCommit: commit).frame(height: 38)
+            NumberPadTextField(placeholder: title, text: $text, onCommit: commit).frame(height: 22).roundedInputStyle()
         }.onAppear { text = value.map(String.init) ?? "" }
             .onChange(of: value) { text = $0.map(String.init) ?? "" }
             .onDisappear(perform: commit)

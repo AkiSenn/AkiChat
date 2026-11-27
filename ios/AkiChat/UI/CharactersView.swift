@@ -249,7 +249,7 @@ struct CharacterDetail: View {
     }
 }
 
-private struct CharacterInformation: View {
+struct CharacterInformation: View {
     let card: CharacterRecord
     var body: some View {
         Card {

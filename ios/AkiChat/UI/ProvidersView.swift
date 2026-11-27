@@ -99,7 +99,7 @@ struct ProviderEditor: View {
                         field("API Base URL", text: $provider.baseURL, id: "provider-url")
                         Text("填写名称、地址和密钥，保存后即可获取模型。支持根地址、/v1 或完整聊天路径。").font(.caption).foregroundColor(.secondary)
                         Text("API Key").font(.caption).foregroundColor(.secondary)
-                        SecureField("填写密钥；编辑时留空保留", text: $key).autocapitalization(.none).disableAutocorrection(true).accessibilityIdentifier("provider-key")
+                        SecureField("填写密钥；编辑时留空保留", text: $key).autocapitalization(.none).disableAutocorrection(true).roundedInputStyle().accessibilityIdentifier("provider-key")
                         Text("密钥仅保存在设备 Keychain，不会显示、导出或写入日志。").font(.caption).foregroundColor(.secondary)
                     }
                     Button(action: save) {
@@ -180,8 +180,7 @@ struct ProviderEditor: View {
     private func field(_ title: String, text: Binding<String>, id: String = "") -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            TextField(title, text: text).autocapitalization(.none).disableAutocorrection(true).accessibilityIdentifier(id)
-            Divider()
+            TextField(title, text: text).autocapitalization(.none).disableAutocorrection(true).roundedInputStyle().accessibilityIdentifier(id)
         }
     }
     private func validated() throws -> Provider {

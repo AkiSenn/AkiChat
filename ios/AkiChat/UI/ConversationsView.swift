@@ -73,7 +73,7 @@ struct ConversationsView: View {
                     Text("长按会话可重命名、导出或删除").font(.caption).foregroundColor(.secondary)
                     if let onSettings = onSettings { Button(action: onSettings) { Label("应用设置", systemImage: "gearshape").frame(minHeight: 44) } }
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("对话空间")
+            }.background(Theme.drawerBackground).navigationTitle("对话空间")
                 .navigationBarItems(leading: HStack { Button("完成") { close() }; Button("导入") { importing = true } }, trailing: Button {
                     store.newConversation(); close()
                 } label: { Image(systemName: "plus") })

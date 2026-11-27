@@ -19,7 +19,7 @@ struct SearchPanel: View {
                 }.padding(18)
             }.background(Theme.background.edgesIgnoringSafeArea(.all))
                 .navigationTitle("联网搜索").navigationBarTitleDisplayMode(.inline)
-                .navigationBarItems(leading: Button("关闭") { presentation.wrappedValue.dismiss() }.accessibilityIdentifier("search-panel-close"), trailing: Button("完成") { presentation.wrappedValue.dismiss() })
+                .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() }.accessibilityIdentifier("search-panel-close"))
         }.navigationViewStyle(StackNavigationViewStyle()).accessibilityIdentifier("search-panel")
     }
     private var modeCard: some View {
@@ -59,8 +59,8 @@ struct SearchPanel: View {
             DisclosureGroup("添加搜索来源", isExpanded: $adding) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("DeepSeek 官方 Search / Fetch · https://api.deepseek.com").font(.caption).foregroundColor(.secondary)
-                    TextField("来源名称", text: $sourceName)
-                    SecureField("DeepSeek 官方 API Key", text: $key).autocapitalization(.none).disableAutocorrection(true).accessibilityIdentifier("search-api-key")
+                    TextField("来源名称", text: $sourceName).roundedInputStyle()
+                    SecureField("DeepSeek 官方 API Key", text: $key).autocapitalization(.none).disableAutocorrection(true).roundedInputStyle().accessibilityIdentifier("search-api-key")
                     Button("保存搜索密钥") {
                         do {
                             try store.saveSearchCredential(name: sourceName, key: key)

@@ -381,4 +381,37 @@ final class AuditFixTests: XCTestCase {
         client.cancel(); client.cancel()
         wait(for: [done], timeout: 3)
     }
+
+    func testAdaptiveThemeContrastAndCredentialAvailabilityState() throws {
+        func luminance(_ color: UIColor, style: UIUserInterfaceStyle) -> CGFloat {
+            let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(resolved.getRed(&r, green: &g, blue: &b, alpha: &a))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        XCTAssertGreaterThan(luminance(UIColor(Theme.accent), style: .dark), luminance(UIColor(Theme.accent), style: .light))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            XCTAssertNotEqual(UIColor(Theme.codeBackground).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)),
+                              UIColor(Theme.userBubble).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)))
+            XCTAssertNotEqual(UIColor(Theme.codeBackground).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)),
+                              UIColor(Theme.card).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)))
+        }
+
+        let db = RecordingDatabase()
+        var p = Provider.deepSeek; p.baseURL = "https://mock.invalid"; p.apiKeyReference = UUID().uuidString
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockURLProtocol.self]
+        MockURLProtocol.handler = { req, client, proto in
+            client.urlProtocol(proto, didReceive: HTTPURLResponse(url: req.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client.urlProtocolDidFinishLoading(proto)
+        }
+        let store = AppStore(database: db, modelConfiguration: { config })
+        XCTAssertFalse(store.hasConfiguredCredential)
+        try store.saveProvider(p, newKey: "mock-key")
+        XCTAssertTrue(store.hasConfiguredCredential)
+        store.cancelModelRefresh(p.id)
+        try store.saveProvider(p, newKey: nil, deleteKey: true)
+        XCTAssertFalse(store.hasConfiguredCredential)
+    }
 }
