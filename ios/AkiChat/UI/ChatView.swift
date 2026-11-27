@@ -7,10 +7,9 @@ struct ChatView: View {
     @State private var editedText = ""
     @State private var showDrawer = false
     private enum ChatSheet: Identifiable {
-        case sessions, settings, providers, models, photos, advanced, thinking, search, characters, edit(Message)
+        case settings, providers, models, photos, advanced, thinking, search, characters, edit(Message)
         var id: String {
             switch self {
-            case .sessions: return "sessions"
             case .settings: return "settings"
             case .providers: return "providers"
             case .models: return "models"
@@ -29,7 +28,7 @@ struct ChatView: View {
             header
             Divider().opacity(0.3)
             messageList
-            ChatComposer(draft: store.composer, onPhotos: { sheet = .photos }, onAdvanced: { sheet = .advanced }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
+            ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
         }
         if showDrawer {
             Color.black.opacity(0.3).edgesIgnoringSafeArea(.all).onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } }
@@ -39,31 +38,35 @@ struct ChatView: View {
         }
         .background(Theme.background.edgesIgnoringSafeArea(.all))
         .sheet(item: $sheet) { destination in
-            switch destination {
-            case .sessions: ConversationsView().environmentObject(store)
-            case .settings: SettingsView().environmentObject(store)
-            case .providers:
-                NavigationView {
-                    ProvidersView(onConfigured: { sheet = nil }).environmentObject(store)
-                        .navigationBarItems(trailing: Button("完成") { sheet = nil })
-                }.navigationViewStyle(StackNavigationViewStyle())
-            case .models: modelPicker
-            case .advanced: AdvancedConversationView().environmentObject(store)
-            case .thinking: ThinkingPanel().environmentObject(store)
-            case .search: SearchPanel().environmentObject(store)
-            case .characters: CharactersView(onStarted: { sheet = nil }).environmentObject(store)
-            case .photos:
-                PhotoPicker(completion: { result in
-                    switch result {
-                    case .success(let image): store.addImage(image)
-                    case .failure(let error): store.notice = error.localizedDescription
-                    }
-                }, dimension: store.settings.options.imageDimension, quality: store.settings.options.imageQuality)
-            case .edit(let message): editSheet(message)
-            }
+            sheetContent(destination).applyAppAppearance(store.settings.appearance)
         }
-        .alert(isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+        .alert(isPresented: Binding(get: { store.notice != nil && sheet == nil }, set: { if !$0 { store.notice = nil } })) {
             Alert(title: Text("AkiChat"), message: Text(store.notice ?? ""), dismissButton: .default(Text("好")))
+        }
+    }
+    @ViewBuilder
+    private func sheetContent(_ destination: ChatSheet) -> some View {
+        switch destination {
+        case .settings: SettingsView().environmentObject(store)
+        case .providers:
+            NavigationView {
+                ProvidersView(onConfigured: { sheet = nil }).environmentObject(store)
+                    .navigationBarItems(trailing: Button("完成") { sheet = nil })
+            }.navigationViewStyle(StackNavigationViewStyle())
+        case .models: modelPicker
+        case .advanced: AdvancedConversationView().environmentObject(store)
+        case .thinking: ThinkingPanel().environmentObject(store)
+        case .search: SearchPanel().environmentObject(store)
+        case .characters: CharactersView(onStarted: { sheet = nil }).environmentObject(store)
+        case .photos:
+            PhotoPicker(completion: { result in
+                switch result {
+                case .success(let image): store.addImage(image)
+                case .failure(let error): store.notice = error.localizedDescription
+                }
+            }, dimension: store.settings.options.imageDimension, quality: store.settings.options.imageQuality,
+               selectionLimit: max(1, 4 - store.draftImages.count))
+        case .edit(let message): editSheet(message)
         }
     }
     private func openPanel(_ destination: ChatSheet) {
@@ -109,7 +112,9 @@ struct ChatView: View {
         ChatTimelineView(presentation: store.chat, fontSize: store.settings.fontSize,
                          onRetry: { store.regenerate(from: $0) },
                          onEdit: { editedText = $0.content; sheet = .edit($0) },
-                         welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) }, greetingID: store.current?.character?.greetingMessageID)
+                         welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) },
+                         greetingID: store.current?.character?.greetingMessageID,
+                         thinkingExpected: ThinkingPolicy.active(store.provider, store.current))
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {

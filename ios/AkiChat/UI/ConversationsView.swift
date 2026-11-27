@@ -19,9 +19,14 @@ struct ConversationsView: View {
         }
     }
     var filtered: [Conversation] {
-        store.conversations.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) ||
-            $0.messages.contains { $0.content.localizedCaseInsensitiveContains(query) } }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.conversations.filter {
+            trimmed.isEmpty || $0.title.localizedCaseInsensitiveContains(trimmed) ||
+            $0.messages.contains { $0.role != .tool && $0.content.localizedCaseInsensitiveContains(trimmed) }
+        }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+    private func previewText(for c: Conversation) -> String {
+        c.messages.last(where: { $0.role != .tool && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? "一个新的开始"
     }
     var body: some View {
         NavigationView {
@@ -50,7 +55,7 @@ struct ConversationsView: View {
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 8) {
                                         Text(c.title).font(.headline).foregroundColor(.primary).lineLimit(1)
-                                        Text(c.messages.last?.content ?? "一个新的开始").font(.subheadline).foregroundColor(.secondary).lineLimit(2)
+                                        Text(previewText(for: c)).font(.subheadline).foregroundColor(.secondary).lineLimit(2)
                                         Text(c.updatedAt, style: .date).font(.caption2).foregroundColor(.secondary)
                                     }
                                     Spacer()
@@ -78,17 +83,17 @@ struct ConversationsView: View {
                     primaryButton: .destructive(Text("删除")) { store.deleteConversation(c.id) }, secondaryButton: .cancel(Text("取消")))
             }
             .sheet(item: $sheet) { destination in
-                switch destination {
-                case .rename(let c): renameEditor(c)
-                case .share(let file): ShareSheet(url: file.url)
-                }
+                Group {
+                    switch destination {
+                    case .rename(let c): renameEditor(c)
+                    case .share(let file): ShareSheet(url: file.url)
+                    }
+                }.applyAppAppearance(store.settings.appearance)
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 do {
                     let url = try result.get()
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    try store.importArchive(Data(contentsOf: url, options: .mappedIfSafe))
+                    store.importArchive(from: url)
                 } catch { store.notice = error.localizedDescription }
             }
     }

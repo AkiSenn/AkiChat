@@ -14,8 +14,9 @@ struct AkiChatApp: App {
     var body: some Scene {
         WindowGroup {
             ChatView().environmentObject(store).accentColor(Theme.accent)
-                .preferredColorScheme(store.settings.appearance == .automatic ? nil :
-                    (store.settings.appearance == .dark ? .dark : .light))
+                .applyAppAppearance(store.settings.appearance)
+                .onAppear { Theme.applyWindowAppearance(store.settings.appearance) }
+                .onChange(of: store.settings.appearance) { Theme.applyWindowAppearance($0) }
         }
     }
 }

@@ -38,9 +38,10 @@ struct PhotoPicker: UIViewControllerRepresentable {
     let completion: (Result<Attachment, Error>) -> Void
     var dimension = 2048
     var quality = 0.82
+    var selectionLimit = 4
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var configuration = PHPickerConfiguration()
-        configuration.filter = .images; configuration.selectionLimit = 4
+        configuration.filter = .images; configuration.selectionLimit = min(4, max(1, selectionLimit))
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = context.coordinator
         return picker
@@ -52,17 +53,27 @@ struct PhotoPicker: UIViewControllerRepresentable {
         init(_ parent: PhotoPicker) { self.parent = parent }
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             parent.presentation.wrappedValue.dismiss()
-            for result in results {
-            let provider = result.itemProvider
-            guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else {
-                parent.completion(.failure(AppError.validation("所选文件不是图片"))); return
+            guard !results.isEmpty else { return }
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var ordered = Array<Result<Attachment, Error>?>(repeating: nil, count: results.count)
+            for (index, result) in results.enumerated() {
+                let provider = result.itemProvider
+                guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else {
+                    lock.lock(); ordered[index] = .failure(AppError.validation("所选文件不是图片")); lock.unlock()
+                    continue
+                }
+                group.enter()
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [parent] url, error in
+                    let loaded: Result<Attachment, Error>
+                    if let url = url { loaded = Result { try ImageService.prepare(url: url, dimension: parent.dimension, quality: parent.quality) } }
+                    else { loaded = .failure(error ?? AppError.validation("相册图片下载失败，请重新选择以重试。")) }
+                    lock.lock(); ordered[index] = loaded; lock.unlock()
+                    group.leave()
+                }
             }
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [parent] url, error in
-                let result: Result<Attachment, Error>
-                if let url = url { result = Result { try ImageService.prepare(url: url, dimension: parent.dimension, quality: parent.quality) } }
-                else { result = .failure(error ?? AppError.validation("相册图片下载失败，请重新选择以重试。")) }
-                DispatchQueue.main.async { parent.completion(result) }
-            }
+            group.notify(queue: .main) { [parent] in
+                for item in ordered.compactMap({ $0 }) { parent.completion(item) }
             }
         }
     }

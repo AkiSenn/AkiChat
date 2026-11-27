@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 import UniformTypeIdentifiers
 
 struct CharacterIdentity: Equatable {
@@ -8,22 +9,41 @@ struct CharacterIdentity: Equatable {
     let avatar: Data?
     init(_ record: CharacterRecord) { id = record.id; name = record.fields.name; avatar = record.avatarJPEG }
 }
+private final class CharacterAvatarLoader: ObservableObject {
+    @Published private(set) var image: UIImage?
+    private static let cache: NSCache<NSString, UIImage> = {
+        let value = NSCache<NSString, UIImage>(); value.countLimit = 48; value.totalCostLimit = 8 * 1024 * 1024; return value
+    }()
+    private static let queue = DispatchQueue(label: "com.akisenn.akichat.character-avatars", qos: .userInitiated)
+    private var request = UUID()
+    func load(_ identity: CharacterIdentity) {
+        guard let data = identity.avatar else { request = UUID(); image = nil; return }
+        let key = "\(identity.id.uuidString)-\(data.count)-\(data.hashValue)" as NSString
+        if let cached = Self.cache.object(forKey: key) { request = UUID(); image = cached; return }
+        let token = UUID(); request = token
+        Self.queue.async { [weak self] in
+            var decoded: UIImage?
+            if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 256] as CFDictionary) {
+                decoded = UIImage(cgImage: cg)
+                Self.cache.setObject(decoded!, forKey: key, cost: cg.bytesPerRow * cg.height)
+            }
+            DispatchQueue.main.async { [weak self] in if self?.request == token { self?.image = decoded } }
+        }
+    }
+    func cancel() { request = UUID() }
+}
 struct CharacterAvatar: View {
     let identity: CharacterIdentity
-    private static let cache: NSCache<NSData, UIImage> = {
-        let value = NSCache<NSData, UIImage>(); value.countLimit = 32; value.totalCostLimit = 8 * 1024 * 1024; return value
-    }()
-    private var image: UIImage? {
-        guard let data = identity.avatar else { return nil }
-        if let value = Self.cache.object(forKey: data as NSData) { return value }
-        guard let value = UIImage(data: data) else { return nil }
-        Self.cache.setObject(value, forKey: data as NSData, cost: 256 * 256 * 4); return value
-    }
+    @StateObject private var loader = CharacterAvatarLoader()
     var body: some View {
         Group {
-            if let image = image { Image(uiImage: image).resizable().scaledToFill() }
+            if let image = loader.image { Image(uiImage: image).resizable().scaledToFill() }
             else { ZStack { Theme.accent.opacity(0.12); Text(String(identity.name.prefix(1))).font(.headline).foregroundColor(Theme.accent) } }
         }.clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel(identity.name + "头像")
+            .onAppear { loader.load(identity) }
+            .onChange(of: identity) { loader.load($0) }
+            .onDisappear { loader.cancel() }
     }
 }
 
@@ -49,6 +69,7 @@ struct CharactersView: View {
         NavigationView {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    NoticeBanner()
                     Text("用熟悉的模型，遇见不同的角色。").font(.subheadline).foregroundColor(.secondary)
                     TextField("搜索角色或标签", text: $query).padding(14).background(Theme.card).cornerRadius(14).accessibilityIdentifier("character-search")
                     Button { pickerClosed = false; sheet = .file } label: { Label("导入角色 · PNG / JSON", systemImage: "square.and.arrow.down").frame(minHeight: 44) }.disabled(loading).accessibilityIdentifier("import-character")
@@ -76,18 +97,20 @@ struct CharactersView: View {
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle())
             .sheet(item: $sheet, onDismiss: { pickerClosed = true; showPending() }) { value in
-                switch value {
-                case .file: CharacterDocumentPicker { url in
-                    sheet = nil
-                    guard let url = url else { return }
-                    loading = true; error = ""
-                    CharacterImportService.load(url) { result in
-                        loading = false
-                        switch result { case .success(let card): pending = card; showPending(); case .failure(let issue): error = issue.localizedDescription }
+                Group {
+                    switch value {
+                    case .file: CharacterDocumentPicker { url in
+                        sheet = nil
+                        guard let url = url else { return }
+                        loading = true; error = ""
+                        CharacterImportService.load(url) { result in
+                            loading = false
+                            switch result { case .success(let card): pending = card; showPending(); case .failure(let issue): error = issue.localizedDescription }
+                        }
                     }
-                }
-                case .preview(let card): CharacterImportPreview(imported: card, onClose: { sheet = nil }).environmentObject(store)
-                }
+                    case .preview(let card): CharacterImportPreview(imported: card, onClose: { sheet = nil }).environmentObject(store)
+                    }
+                }.applyAppAppearance(store.settings.appearance)
             }
             .alert(item: $deleting) { card in Alert(title: Text("删除“\(card.fields.name)”？"), message: Text("只从角色库移除。已有会话、设定快照和原始 PNG 资源会保留。"), primaryButton: .destructive(Text("删除")) { store.deleteCharacter(card.id) }, secondaryButton: .cancel(Text("取消"))) }
     }
@@ -168,24 +191,30 @@ struct CharacterDetail: View {
             .alert(isPresented: $deleting) { deletionAlert }
     }
     private var providerPicker: some View {
-        Picker("服务商", selection: $providerID) {
-            Text("请选择").tag(nil as UUID?)
-            ForEach(store.providers) { p in Text(p.name).tag(Optional(p.id)) }
+        LabeledMenuRow("服务商") {
+            Picker("服务商", selection: $providerID) {
+                Text("请选择").tag(nil as UUID?)
+                ForEach(store.providers) { p in Text(p.name).tag(Optional(p.id)) }
+            }
         }
     }
     private var modelPicker: some View {
-        Picker("模型", selection: $modelID) {
-            Text("请选择模型").tag("")
-            ForEach(availableModels) { model in Text(model.name).tag(model.id) }
+        LabeledMenuRow("模型") {
+            Picker("模型", selection: $modelID) {
+                Text("请选择模型").tag("")
+                ForEach(availableModels) { model in Text(model.name).tag(model.id) }
+            }
         }
     }
     private var greetingPicker: some View {
-        Picker("开场白", selection: $greeting) {
-            Text("默认开场白").tag(0)
-            ForEach(card.fields.alternateGreetings.indices, id: \.self) { index in
-                Text("开场白 " + String(index + 2) + " · " + String(card.fields.alternateGreetings[index].prefix(30))).tag(index + 1)
-            }
-        }.accessibilityIdentifier("character-greeting-picker")
+        LabeledMenuRow("开场白") {
+            Picker("开场白", selection: $greeting) {
+                Text("默认开场白").tag(0)
+                ForEach(card.fields.alternateGreetings.indices, id: \.self) { index in
+                    Text("开场白 " + String(index + 2) + " · " + String(card.fields.alternateGreetings[index].prefix(30))).tag(index + 1)
+                }
+            }.accessibilityIdentifier("character-greeting-picker")
+        }
     }
     private var modelCard: some View {
         Card {

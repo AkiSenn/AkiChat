@@ -14,11 +14,13 @@ struct ReasoningControls: View {
                     Text("服务商未声明关闭思考的协议，当前按模型默认行为执行。").font(.footnote).foregroundColor(.secondary)
                 }
                 let levels = ThinkingPolicy.levels(p)
-                Picker("推理强度", selection: Binding(get: { ThinkingPolicy.selection(p, c) }, set: { store.setReasoningLevel($0) })) {
-                    Text("默认（由模型决定）").tag("default")
-                    ForEach(levels, id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(MenuPickerStyle()).disabled(store.isGenerating || !ThinkingPolicy.active(p, c))
-                    .accessibilityIdentifier("thinking-effort-picker")
+                LabeledMenuRow("推理强度") {
+                    Picker("推理强度", selection: Binding(get: { ThinkingPolicy.selection(p, c) }, set: { store.setReasoningLevel($0) })) {
+                        Text("默认（由模型决定）").tag("default")
+                        ForEach(levels, id: \.self) { Text($0).tag($0) }
+                    }.disabled(store.isGenerating || !ThinkingPolicy.active(p, c))
+                        .accessibilityIdentifier("thinking-effort-picker")
+                }
                 Text("实际档位：" + (ThinkingPolicy.effort(p, c) ?? "默认（不发送可选强度）"))
                     .font(.caption).foregroundColor(.secondary)
                 if levels.isEmpty { Text("未提供可选强度信息；不会猜测支持的档位。").font(.caption).foregroundColor(.secondary) }

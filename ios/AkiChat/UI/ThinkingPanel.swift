@@ -7,6 +7,7 @@ struct ThinkingPanel: View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 18) {
+                    NoticeBanner()
                     Card {
                         Text(store.selectedModelLabel).font(.headline)
                         ReasoningControls()

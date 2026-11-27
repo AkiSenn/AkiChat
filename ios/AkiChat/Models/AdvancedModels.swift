@@ -71,6 +71,8 @@ struct ModelRecord: Codable, Identifiable, Equatable {
     var inputModalities: [String] = []
     var outputModalities: [String] = []
     var effort: [String] = []
+    var effortOverride: [String]?
+    var canDisableThinkingOverride: Bool?
     var metadata: String = "{}"
     var discovered = ModelCapabilities()
     var overrides = ModelCapabilities()
@@ -95,18 +97,21 @@ struct ModelRecord: Codable, Identifiable, Equatable {
         options.modelPresetIDs = presetIDs
         let raw = (try? JSONSerialization.jsonObject(with: Data(metadata.utf8))) as? [String: Any] ?? [:]
         let effortInfo = raw["effort"] as? [String: Any] ?? [:]
-        options.reasoning = ReasoningMetadata(levels: effort,
+        let effectiveLevels = effortOverride ?? effort
+        let effectiveCanDisable = canDisableThinkingOverride ?? (raw["reasoning_can_disable"] as? Bool)
+        let effectiveAlwaysOn = canDisableThinkingOverride == true ? false : (raw["always_reasoning"] as? Bool)
+        options.reasoning = ReasoningMetadata(levels: effectiveLevels,
             defaultLevel: raw["reasoning_default_effort"] as? String ?? effortInfo["default_level"] as? String,
             fixedLevel: raw["reasoning_fixed_effort"] as? String,
-            canDisable: raw["reasoning_can_disable"] as? Bool,
-            alwaysOn: raw["always_reasoning"] as? Bool)
+            canDisable: effectiveCanDisable,
+            alwaysOn: effectiveAlwaysOn)
         if result.kind == .workBuddy {
             var hub = options.workBuddy ?? WorkBuddyOptions()
-            hub.reasoningEfforts = effort
+            hub.reasoningEfforts = effectiveLevels
             hub.defaultEffort = raw["reasoning_default_effort"] as? String
-            hub.canDisableThinking = raw["reasoning_can_disable"] as? Bool
+            hub.canDisableThinking = effectiveCanDisable
             hub.fixedEffort = raw["reasoning_fixed_effort"] as? String
-            hub.alwaysReasoning = raw["always_reasoning"] as? Bool
+            hub.alwaysReasoning = effectiveAlwaysOn
             options.workBuddy = hub
         }
         result.options = options

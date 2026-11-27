@@ -7,17 +7,25 @@ struct ModelSelectionPanel: View {
     @State private var favoritesOnly = false
     private var matchingProviders: [Provider] {
         store.providers.filter { provider in
-            query.isEmpty || provider.name.localizedCaseInsensitiveContains(query) || !store.filteredModels(for: provider.id, query: query).isEmpty
+            let providerQuery = provider.name.localizedCaseInsensitiveContains(query) ? "" : query
+            if favoritesOnly {
+                return !store.filteredModels(for: provider.id, query: providerQuery, favoritesOnly: true).isEmpty
+            }
+            return query.isEmpty || provider.name.localizedCaseInsensitiveContains(query) || !store.filteredModels(for: provider.id, query: query).isEmpty
         }
     }
     var body: some View {
         NavigationView {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
+                    NoticeBanner()
                     TextField("搜索模型或服务商", text: $query).padding(14).background(Theme.card).cornerRadius(14).accessibilityIdentifier("model-search")
                     Toggle("只看收藏", isOn: $favoritesOnly).font(.subheadline)
                     NavigationLink("服务商与 API Key 管理", destination: ProvidersView(onConfigured: dismiss).environmentObject(store)).frame(minHeight: 44)
                     if store.isGenerating { Text("请先停止生成，再切换模型。").font(.caption).foregroundColor(.orange) }
+                    if matchingProviders.isEmpty && favoritesOnly {
+                        Text("还没有收藏的模型；关闭“只看收藏”后可点星标收藏常用模型。").font(.footnote).foregroundColor(.secondary)
+                    }
                     ForEach(matchingProviders) { provider in
                         ProviderModelSection(provider: provider, query: query, favoritesOnly: favoritesOnly, dismiss: dismiss)
                     }

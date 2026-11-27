@@ -52,6 +52,7 @@ enum ModelDiscovery {
             var value = remote
             if let old = byID[remote.id] {
                 value.favorite = old.favorite; value.order = old.order; value.overrides = old.overrides
+                value.effortOverride = old.effortOverride; value.canDisableThinkingOverride = old.canDisableThinkingOverride
                 value.manual = old.manual
                 value.systemPrompt = old.systemPrompt; value.presetIDs = old.presetIDs
                 value.contextWindowOverride = old.contextWindowOverride; value.outputLimitOverride = old.outputLimitOverride

@@ -2,11 +2,11 @@ import Foundation
 
 enum CharacterPrompt {
     static let limitMarker = "【角色变量展开超过安全上限】"
+    private static let variablePattern = try! NSRegularExpression(pattern: "\\{\\{(char|user|original)\\}\\}", options: .caseInsensitive)
     static func render(_ text: String, character: String, user: String, original: String = "") -> String {
         // One pass, no recursion, scripts or dynamic evaluation.
-        let pattern = try! NSRegularExpression(pattern: "\\{\\{(char|user|original)\\}\\}", options: .caseInsensitive)
         let source = text as NSString
-        let matches = pattern.matches(in: text, range: NSRange(location: 0, length: source.length))
+        let matches = variablePattern.matches(in: text, range: NSRange(location: 0, length: source.length))
         let replacements = ["char": character, "user": user, "original": original]
         var size = text.utf8.count
         guard matches.count <= 8192, size <= 256 * 1024 else { return limitMarker }

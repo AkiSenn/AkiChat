@@ -141,7 +141,7 @@ API Key 只在 Keychain（ThisDeviceOnly），不进入 UserDefaults、SQLite、
 ios/AkiChat.xcodeproj/       完整工程与共享 Scheme
 ios/AkiChat/Models/          Codable、Provider、模型库、工具、来源、摘要、预设
 ios/AkiChat/API/             请求适配、SSE、delegate、模型发现、JSON HTTP
-ios/AkiChat/Services/        AppStore、ChatRun、ContextManager、SummaryService、工具/搜索、图片
+ios/AkiChat/Services/        AppStore、ChatRun（含 SummaryService）、ContextManager、工具/搜索、图片、角色卡
 ios/AkiChat/Storage/         Core Data SQLite、Keychain
 ios/AkiChat/UI/              聊天、抽屉、模型库、控制台、预设、原生 Markdown/UIKit
 ios/AkiChatTests/            Mock URLProtocol、脚本化多轮测试、XCTest
@@ -183,7 +183,7 @@ Mock 测试覆盖请求/路径、模型列表及 HTTP 错误、能力、SSE 每�
 | 401/403 | 对应 Provider 密钥或权限 |
 | 402/429 | 余额、频率、并发或额度 |
 | 400/422 | 核对模型 ID、路径、能力、输出字段；推理模型可关闭采样参数 |
-| 搜索不启动 | 检查工具总开关、模式、模型能力、外部请求同意及官方 DeepSeek 密钥 |
+| 搜索不启动 | 检查联网模式、模型工具能力（自动模式需要）、外部搜索授权及官方 DeepSeek 密钥 |
 | 上下文不足 | 调整预算/窗口/摘要策略；原始记录保留 |
 | 摘要失败 | 旧版本保留，重试或换摘要模型 |
 | Keychain 错误 | 确认 TrollStore 注册、固定 Bundle ID、ldid 正常；不改为明文密钥 |

@@ -43,17 +43,17 @@ struct SettingsView: View {
                         Toggle("流式响应", isOn: setting(\.streaming))
                     }
                     Card {
-                        Label("生成参数", systemImage: "slider.horizontal.3").font(.headline)
-                        if !(store.provider?.kind == .deepSeek && store.thinking) {
-                            Text(String(format: "Temperature %.2f", store.settings.temperature))
-                            Slider(value: setting(\.temperature), in: 0...2, step: 0.05)
-                        }
-                        if !(store.provider?.kind == .deepSeek && !store.thinking && store.provider?.modelID == "deepseek-flash") {
-                            Text(String(format: "Top P %.2f", store.settings.topP))
-                            Slider(value: setting(\.topP), in: 0.05...1, step: 0.05)
+                        Label("生成参数（全局默认）", systemImage: "slider.horizontal.3").font(.headline)
+                        Text(String(format: "Temperature %.2f", store.settings.temperature))
+                        Slider(value: setting(\.temperature), in: 0...2, step: 0.05)
+                        Text(String(format: "Top P %.2f", store.settings.topP))
+                        Slider(value: setting(\.topP), in: 0.05...1, step: 0.05)
+                        if store.provider?.kind == .deepSeek && store.thinking {
+                            Text("当前会话开启了 DeepSeek 深度思考，请求会自动忽略 Temperature（Top P 最低 0.95）；此处仍可调整其他服务商的默认采样值。").font(.caption).foregroundColor(.orange)
+                        } else if store.provider?.kind == .deepSeek && !store.thinking && store.provider?.modelID == "deepseek-flash" {
+                            Text("当前 DeepSeek Flash 非思考模式不会发送 Top P；此处仍可调整其他服务商的默认采样值。").font(.caption).foregroundColor(.orange)
                         }
                         Text("输出预算在会话控制台中设置；不同模型使用各自的能力上限。").font(.caption).foregroundColor(.secondary)
-                        Text("DeepSeek 思考模式不发送 Temperature；Flash 思考模式 Top P 最低为 0.95。").font(.caption).foregroundColor(.secondary)
                     }
                     Card {
                         Label("本地数据", systemImage: "externaldrive").font(.headline)
@@ -82,7 +82,7 @@ struct SettingsView: View {
                     if kind == .all { store.clearAll() } else { store.clearCurrent() }
                 }, secondaryButton: .cancel(Text("取消")))
             }
-            .sheet(item: $sharing) { ShareSheet(url: $0.url) }
+            .sheet(item: $sharing) { ShareSheet(url: $0.url).applyAppAppearance(store.settings.appearance) }
     }
     private func setting<T>(_ path: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(get: { store.settings[keyPath: path] }, set: { store.updateSetting(path, $0) })

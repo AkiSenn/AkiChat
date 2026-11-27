@@ -38,7 +38,7 @@ struct ProvidersView: View {
                     .font(.caption).foregroundColor(.secondary)
             }.padding(18)
         }.background(Theme.background).navigationTitle("API 服务商")
-            .sheet(item: $editing) { ProviderEditor(provider: $0, onConfigured: onConfigured).environmentObject(store) }
+            .sheet(item: $editing) { ProviderEditor(provider: $0, onConfigured: onConfigured).environmentObject(store).applyAppAppearance(store.settings.appearance) }
             .alert(item: $deleting) { p in
                 Alert(title: Text("删除 \(p.name)？"), message: Text("对应密钥也会删除，相关会话将切换至另一个配置。"), primaryButton: .destructive(Text("删除")) {
                     do { try store.deleteProvider(p.id) } catch { store.notice = error.localizedDescription }
@@ -65,16 +65,29 @@ struct ProviderEditor: View {
         NavigationView {
             Group {
                 if saved {
-                    ModelsView(providerID: provider.id, selecting: true, choosingDefault: true, onSelect: {
+                    ModelsView(providerID: provider.id, title: "选择默认模型", selecting: true, choosingDefault: true, onSelect: {
                         presentation.wrappedValue.dismiss(); onConfigured?()
                     })
-                    .navigationTitle("选择默认模型")
                     .navigationBarItems(leading: Button("稍后选择") { presentation.wrappedValue.dismiss() })
                 } else { editor }
             }
         }.navigationViewStyle(StackNavigationViewStyle())
             .onAppear {
                 if let data = try? JSONSerialization.data(withJSONObject: provider.customHeaders, options: [.prettyPrinted, .sortedKeys]) { headers = String(data: data, encoding: .utf8) ?? "{}" }
+            }
+            .onChange(of: provider.kind) { kind in
+                guard !store.providers.contains(where: { $0.id == provider.id }) else { return }
+                var options = provider.options
+                if kind == .deepSeek {
+                    options.supportsTools = true; options.supportsPrefix = true
+                    options.contextWindow = max(options.contextWindow, 1048576); options.outputLimit = max(options.outputLimit, 32768)
+                    provider.requestsStreamingUsage = true
+                } else if kind == .workBuddy {
+                    options.supportsTools = true; options.tokenLimitField = .maxTokens; options.sendSamplingParameters = false
+                    options.workBuddy = options.workBuddy ?? WorkBuddyOptions()
+                    provider.requestsStreamingUsage = true
+                }
+                provider.options = options
             }
             .onDisappear { cancelTest() }
     }
@@ -135,12 +148,17 @@ struct ProviderEditor: View {
             Toggle("支持 Function Calling", isOn: $provider.options.supportsTools)
             Toggle("支持 System Prompt", isOn: $provider.options.supportsSystem)
             Toggle("支持 Prefix Beta", isOn: $provider.options.supportsPrefix)
-            Picker("输出预算字段", selection: $provider.options.tokenLimitField) {
-                Text("自动适配").tag(nil as OutputTokenField?)
-                Text("max_tokens").tag(Optional(OutputTokenField.maxTokens))
-                Text("max_completion_tokens").tag(Optional(OutputTokenField.maxCompletionTokens))
+            LabeledMenuRow("输出预算字段") {
+                Picker("输出预算字段", selection: $provider.options.tokenLimitField) {
+                    Text("自动适配").tag(nil as OutputTokenField?)
+                    Text("max_tokens").tag(Optional(OutputTokenField.maxTokens))
+                    Text("max_completion_tokens").tag(Optional(OutputTokenField.maxCompletionTokens))
+                }
             }
-            Toggle("发送采样参数", isOn: Binding(get: { provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && URL(string: provider.baseURL)?.host != "api.openai.com") }, set: { provider.options.sendSamplingParameters = $0 }))
+            Toggle("发送采样参数", isOn: Binding(get: {
+                let host = URL(string: provider.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased()
+                return provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && host != "api.openai.com")
+            }, set: { provider.options.sendSamplingParameters = $0 }))
             Stepper("超时：\(Int(provider.options.timeout)) 秒", value: $provider.options.timeout, in: 10...300, step: 10)
             Stepper("上下文：\(provider.options.contextWindow) tokens", value: $provider.options.contextWindow, in: 4096...1048576, step: 4096)
             Stepper("最大输出：\(provider.options.outputLimit) tokens", value: $provider.options.outputLimit, in: 256...131072, step: 256)
@@ -169,6 +187,7 @@ struct ProviderEditor: View {
     private func validated() throws -> Provider {
         var result = provider
         result.name = result.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.baseURL = result.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         result.modelID = result.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         result.displayName = result.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try Endpoint.chatURL(result.baseURL, path: result.options.chatPath, allowLANHTTP: result.kind == .workBuddy && (result.options.workBuddy?.allowLANHTTP ?? false))
@@ -197,9 +216,10 @@ struct ProviderEditor: View {
             let selectedID = store.current?.providerID == p.id ? store.current?.options.modelID : nil
             let testModel = p.modelID.isEmpty ? (models.first(where: { $0.id == selectedID }) ?? models.first) : models.first(where: { $0.id == p.modelID })
             if let model = testModel { p = model.apply(to: p) }
+            let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
             let apiKey: String
-            if key.isEmpty { apiKey = try KeychainStore.read(p.apiKeyReference) ?? "" }
-            else { apiKey = key }
+            if trimmedKey.isEmpty { apiKey = try KeychainStore.read(p.apiKeyReference) ?? "" }
+            else { apiKey = trimmedKey }
             guard !p.modelID.isEmpty else { status = "请先保存地址和密钥以发现模型，再选择模型测试。"; return }
             var c = Conversation(providerID: p.id); c.thinking = false
             c.messages = [Message(role: .user, content: "Reply with OK.")]

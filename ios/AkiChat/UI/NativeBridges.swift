@@ -112,3 +112,49 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
+
+/// iOS 14 UITextField with a native keyboard accessory "完成" button for .numberPad dismissal.
+struct NumberPadTextField: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    var onCommit: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.placeholder = placeholder
+        field.keyboardType = .numberPad
+        field.borderStyle = .roundedRect
+        field.font = UIFont.preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.editingChanged(_:)), for: .editingChanged)
+        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        toolbar.items = [
+            UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
+            UIBarButtonItem(title: "完成", style: .done, target: context.coordinator, action: #selector(Coordinator.doneTapped))
+        ]
+        toolbar.sizeToFit()
+        field.inputAccessoryView = toolbar
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if uiView.text != text && !uiView.isFirstResponder { uiView.text = text }
+        else if uiView.text != text && text.isEmpty { uiView.text = text }
+    }
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: NumberPadTextField
+        init(_ parent: NumberPadTextField) { self.parent = parent }
+        @objc func editingChanged(_ sender: UITextField) { parent.text = sender.text ?? "" }
+        @objc func doneTapped() {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            parent.onCommit()
+        }
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            parent.text = textField.text ?? ""
+            parent.onCommit()
+            textField.text = parent.text
+        }
+    }
+}

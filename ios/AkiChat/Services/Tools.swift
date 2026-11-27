@@ -48,7 +48,8 @@ enum ToolPolicy {
     static let names = ["web_search", "web_fetch", "current_time", "calculate"]
     static func publicURL(_ text: String) -> URL? {
         guard text.count <= 8192, let c = URLComponents(string: text), ["https", "http"].contains(c.scheme?.lowercased() ?? ""),
-              let host = c.host?.lowercased(), c.user == nil, c.password == nil else { return nil }
+              let rawHost = c.host?.lowercased(), c.user == nil, c.password == nil else { return nil }
+        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
         // Search/fetch runs at the selected external search provider, never against the device's local network.
         guard host.contains("."), host != "localhost", !host.hasSuffix(".local"), !host.hasSuffix(".localhost"), !host.contains(":"),
               host.range(of: "^[0-9.]+$", options: .regularExpression) == nil else { return nil }

@@ -23,38 +23,105 @@ struct MarkdownBlock: Identifiable, Equatable {
     var text: String
 }
 enum MarkdownParser {
+    private static let tableSeparator = try! NSRegularExpression(pattern: "^\\|?:?-+:?(?:\\|:?-+:?)*\\|?$")
+    private static let orderedList = try! NSRegularExpression(pattern: "^(\\s*)(\\d+[.)])\\s+(.*)$")
+    private static func isTableSeparator(_ line: String) -> Bool {
+        let compact = line.replacingOccurrences(of: " ", with: "")
+        guard compact.contains("|") && compact.contains("-") else { return false }
+        return tableSeparator.firstMatch(in: compact, range: NSRange(location: 0, length: (compact as NSString).length)) != nil
+    }
+    private static func fenceMarker(_ line: String) -> (char: Character, count: Int, rest: String)? {
+        let trimmed = line.drop(while: { $0 == " " })
+        guard line.count - trimmed.count <= 3, let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let count = trimmed.prefix(while: { $0 == first }).count
+        guard count >= 3 else { return nil }
+        return (first, count, String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces))
+    }
     static func blocks(_ source: String) -> [MarkdownBlock] {
-        var result: [MarkdownBlock] = [], lines: [String] = []
-        var codeLanguage: String?
+        var result: [MarkdownBlock] = [], lines: [String] = [], quoteLines: [String] = []
+        var codeFence: (char: Character, count: Int, language: String)?
         func append(_ kind: MarkdownBlock.Kind, _ text: String) {
             guard !text.isEmpty else { return }
             result.append(MarkdownBlock(id: result.count, kind: kind, text: text))
         }
+        func flushQuote() {
+            guard !quoteLines.isEmpty else { return }
+            append(.quote, quoteLines.joined(separator: "\n"))
+            quoteLines = []
+        }
         func flush() {
-            let text = lines.joined(separator: "\n")
-            if text.contains("|"), lines.count >= 2,
-               lines[1].replacingOccurrences(of: " ", with: "").range(of: "^\\|?:?-+:?\\|", options: .regularExpression) != nil {
-                append(.table, text)
-            } else { append(.paragraph, text) }
+            flushQuote()
+            guard !lines.isEmpty else { return }
+            var index = 0
+            var paragraph: [String] = []
+            func emitParagraph() {
+                guard !paragraph.isEmpty else { return }
+                append(.paragraph, paragraph.joined(separator: "\n"))
+                paragraph = []
+            }
+            while index < lines.count {
+                if index + 1 < lines.count, lines[index].contains("|"), isTableSeparator(lines[index + 1]) {
+                    emitParagraph()
+                    var tableEnd = index + 2
+                    while tableEnd < lines.count && lines[tableEnd].contains("|") { tableEnd += 1 }
+                    append(.table, lines[index..<tableEnd].joined(separator: "\n"))
+                    index = tableEnd
+                } else {
+                    paragraph.append(lines[index])
+                    index += 1
+                }
+            }
+            emitParagraph()
             lines = []
         }
         for line in source.components(separatedBy: .newlines) {
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
-                if let language = codeLanguage { append(.code(language), lines.joined(separator: "\n")); lines = []; codeLanguage = nil }
-                else { flush(); codeLanguage = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces) }
+            if let fence = fenceMarker(line) {
+                if let open = codeFence {
+                    if fence.char == open.char && fence.count >= open.count && fence.rest.isEmpty {
+                        append(.code(open.language), lines.joined(separator: "\n"))
+                        lines = []; codeFence = nil
+                        continue
+                    }
+                } else if !(fence.char == "`" && fence.rest.contains("`")) {
+                    flush()
+                    codeFence = (fence.char, fence.count, fence.rest)
+                    continue
+                }
+            }
+            if codeFence != nil { lines.append(line); continue }
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { flush(); continue }
+            if line.hasPrefix("> ") || line == ">" {
+                if !lines.isEmpty { flush() }
+                quoteLines.append(line == ">" ? "" : String(line.dropFirst(2)))
                 continue
             }
-            if codeLanguage != nil { lines.append(line); continue }
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { flush(); continue }
+            flushQuote()
             let level = line.prefix(while: { $0 == "#" }).count
             if level > 0 && level <= 6 && line.dropFirst(level).hasPrefix(" ") {
                 flush(); append(.heading(level), String(line.dropFirst(level + 1)))
-            } else if line.hasPrefix("> ") { flush(); append(.quote, String(line.dropFirst(2))) }
-            else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
-                flush(); append(.paragraph, "• " + String(line.dropFirst(2)))
-            } else { lines.append(line) }
+                continue
+            }
+            let leadingSpaces = line.prefix(while: { $0 == " " }).count
+            let stripped = String(line.dropFirst(leadingSpaces))
+            if stripped.hasPrefix("- ") || stripped.hasPrefix("* ") || stripped.hasPrefix("+ ") {
+                flush()
+                let indent = String(repeating: "  ", count: min(3, leadingSpaces / 2))
+                append(.paragraph, indent + "• " + String(stripped.dropFirst(2)))
+                continue
+            }
+            let nsLine = line as NSString
+            if let match = orderedList.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
+                flush()
+                let spaces = nsLine.substring(with: match.range(at: 1)).count
+                let marker = nsLine.substring(with: match.range(at: 2))
+                let content = nsLine.substring(with: match.range(at: 3))
+                let indent = String(repeating: "  ", count: min(3, spaces / 2))
+                append(.paragraph, indent + marker + " " + content)
+                continue
+            }
+            lines.append(line)
         }
-        if let language = codeLanguage { append(.code(language), lines.joined(separator: "\n")) } else { flush() }
+        if let open = codeFence { append(.code(open.language), lines.joined(separator: "\n")) } else { flush() }
         return result
     }
 }
@@ -106,6 +173,8 @@ struct MarkdownView: View {
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let size: Double
+    @State private var copied = false
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.block == rhs.block && lhs.size == rhs.size }
     var body: some View {
                 switch block.kind {
                 case .code(let language):
@@ -113,7 +182,11 @@ private struct MarkdownBlockView: View, Equatable {
                         HStack {
                             Text(language.isEmpty ? "代码" : language).font(.caption).foregroundColor(.secondary)
                             Spacer()
-                            Button { UIPasteboard.general.string = block.text } label: { Label("复制", systemImage: "doc.on.doc").font(.caption) }
+                            Button {
+                                UIPasteboard.general.string = block.text
+                                copied = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                            } label: { Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc").font(.caption) }
                         }
                         ScrollView(.horizontal, showsIndicators: true) {
                             Text(block.text).font(.system(size: CGFloat(max(12, size - 2)), design: .monospaced))
@@ -166,10 +239,13 @@ struct NativeRichText: View {
     var color: UIColor = .label
     var bold = false
     var markdown = false
+    @Environment(\.sizeCategory) private var sizeCategory
+    @Environment(\.colorScheme) private var colorScheme
     @State private var height: CGFloat = 24
     var body: some View {
         GeometryReader { geometry in
             MeasuredText(text: text, size: size, color: color, bold: bold, markdown: markdown,
+                         sizeCategory: sizeCategory, colorScheme: colorScheme,
                          width: geometry.size.width, height: $height)
         }.frame(height: height)
     }
@@ -180,6 +256,8 @@ private struct MeasuredText: UIViewRepresentable {
     let color: UIColor
     let bold: Bool
     let markdown: Bool
+    let sizeCategory: ContentSizeCategory
+    let colorScheme: ColorScheme
     let width: CGFloat
     @Binding var height: CGFloat
     final class Coordinator {
@@ -187,6 +265,8 @@ private struct MeasuredText: UIViewRepresentable {
         var size: Double = 0
         var bold = false
         var markdown = false
+        var colorScheme: ColorScheme?
+        var sizeCategory: ContentSizeCategory?
         var style: UIUserInterfaceStyle = .unspecified
         var category: UIContentSizeCategory = .large
         var width: CGFloat = 0
@@ -205,7 +285,10 @@ private struct MeasuredText: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) {
         let cache = context.coordinator
-        let sameStyle = cache.size == size && cache.bold == bold && cache.markdown == markdown && cache.style == view.traitCollection.userInterfaceStyle && cache.category == view.traitCollection.preferredContentSizeCategory && cache.color == color
+        let sameStyle = cache.size == size && cache.bold == bold && cache.markdown == markdown &&
+            cache.colorScheme == colorScheme && cache.sizeCategory == sizeCategory &&
+            cache.style == view.traitCollection.userInterfaceStyle &&
+            cache.category == view.traitCollection.preferredContentSizeCategory && cache.color == color
         let changed = cache.text != text || !sameStyle
         if changed {
             if !markdown && sameStyle && text.hasPrefix(cache.text) {
@@ -215,6 +298,7 @@ private struct MeasuredText: UIViewRepresentable {
                 view.attributedText = InlineMarkdown.render(text, size: CGFloat(size), color: color, bold: bold, enabled: markdown)
             }
             cache.text = text; cache.size = size; cache.bold = bold; cache.markdown = markdown
+            cache.colorScheme = colorScheme; cache.sizeCategory = sizeCategory
             cache.style = view.traitCollection.userInterfaceStyle
             cache.category = view.traitCollection.preferredContentSizeCategory; cache.color = color
         }
@@ -229,10 +313,11 @@ private struct MeasuredText: UIViewRepresentable {
     }
 }
 enum InlineMarkdown {
-    private static let pattern = "`([^`\n]+)`|\\[([^\\]]+)\\]\\((https?://[^\\s)]+|mailto:[^\\s)]+)\\)|\\*\\*(.+?)\\*\\*|(?<!\\*)\\*([^*\n]+)\\*(?!\\*)|__([^_\n]+)__|(?<![\\w_])_([^_\n]+)_(?![\\w_])"
+    private static let pattern = "`([^`\n]+)`|\\[([^\\]]+)\\]\\(((?:https?://(?:[^\\s()]+|\\([^\\s()]*\\))+)|(?:mailto:[^\\s)]+))\\)|\\*\\*(.+?)\\*\\*|(?<!\\*)\\*([^*\n]+)\\*(?!\\*)|__([^_\n]+)__|(?<![\\w_])_([^_\n]+)_(?![\\w_])"
     private static let regex = try? NSRegularExpression(pattern: pattern)
     static func render(_ source: String, size: CGFloat, color: UIColor, bold: Bool, enabled: Bool) -> NSAttributedString {
-        let base = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular))
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let base = metrics.scaledFont(for: UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular))
         let baseAttributes: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color]
         guard enabled else { return NSAttributedString(string: source, attributes: baseAttributes) }
         // One pass keeps code spans literal and avoids reinterpreting their contents as emphasis.
@@ -247,13 +332,18 @@ enum InlineMarkdown {
             var attributes = baseAttributes
             var group = 1
             if match.range(at: 1).location != NSNotFound {
-                attributes[.font] = UIFont.monospacedSystemFont(ofSize: size - 1, weight: .regular)
+                attributes[.font] = metrics.scaledFont(for: UIFont.monospacedSystemFont(ofSize: max(11, size - 1), weight: .regular))
                 attributes[.backgroundColor] = UIColor.secondarySystemBackground
             } else if match.range(at: 2).location != NSNotFound {
-                group = 2; attributes[.link] = input.substring(with: match.range(at: 3))
+                group = 2
+                let destination = input.substring(with: match.range(at: 3))
+                if destination.lowercased().hasPrefix("mailto:") || ToolPolicy.publicURL(destination) != nil {
+                    attributes[.link] = destination
+                }
             } else {
                 group = (4...7).first(where: { match.range(at: $0).location != NSNotFound }) ?? 4
-                attributes[.font] = group == 4 || group == 6 ? UIFont.boldSystemFont(ofSize: size) : UIFont.italicSystemFont(ofSize: size)
+                let rawFont = (group == 4 || group == 6) ? UIFont.boldSystemFont(ofSize: size) : UIFont.italicSystemFont(ofSize: size)
+                attributes[.font] = metrics.scaledFont(for: rawFont)
             }
             result.append(NSAttributedString(string: input.substring(with: match.range(at: group)), attributes: attributes))
             cursor = NSMaxRange(match.range)

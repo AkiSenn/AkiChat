@@ -1,9 +1,55 @@
 import SwiftUI
+import UIKit
 
 enum Theme {
     static let accent = Color(red: 0.22, green: 0.38, blue: 0.91)
     static let background = Color(UIColor { $0.userInterfaceStyle == .dark ? .black : .systemGroupedBackground })
     static let card = Color(UIColor.secondarySystemGroupedBackground)
+    static func colorScheme(_ mode: AppearanceMode) -> ColorScheme? {
+        switch mode {
+        case .automatic: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+    static func interfaceStyle(_ mode: AppearanceMode) -> UIUserInterfaceStyle {
+        switch mode {
+        case .automatic: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+    /// iOS 14 SwiftUI sheets do not reliably inherit root .preferredColorScheme;
+    /// mirroring the preference onto active UIWindows keeps sheets and UIKit pickers in sync.
+    static func applyWindowAppearance(_ mode: AppearanceMode) {
+        let style = interfaceStyle(mode)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows where window.overrideUserInterfaceStyle != style {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
+    }
+}
+extension View {
+    func applyAppAppearance(_ mode: AppearanceMode) -> some View {
+        preferredColorScheme(Theme.colorScheme(mode))
+    }
+}
+/// iOS 14 MenuPickerStyle omits its title inside VStack/ScrollView; pair an explicit label.
+struct LabeledMenuRow<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title; self.content = content()
+    }
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.subheadline).foregroundColor(.primary)
+            Spacer(minLength: 8)
+            content.pickerStyle(MenuPickerStyle())
+        }.frame(minHeight: 40)
+    }
 }
 struct BlurView: UIViewRepresentable {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency

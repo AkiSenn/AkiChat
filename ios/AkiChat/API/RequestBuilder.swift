@@ -18,15 +18,27 @@ enum Endpoint {
         guard endpoint.hasPrefix("/"), !endpoint.contains("?"), !endpoint.contains("#"), !endpoint.contains("://"), !endpoint.contains("..") else { throw AppError.validation("端点路径必须以 / 开始，不含查询参数或父目录。") }
         if path.hasSuffix("/chat/completions") { path = String(path.dropLast("/chat/completions".count)) }
         if path.hasSuffix("/models") { path = String(path.dropLast("/models".count)) }
+        var effectiveEndpoint = endpoint
         if beta {
             if path.hasSuffix("/v1") { path = String(path.dropLast(3)) }
             if !path.hasSuffix("/beta") { path += "/beta" }
+            if effectiveEndpoint.hasPrefix("/v1/") { effectiveEndpoint = String(effectiveEndpoint.dropFirst(3)) }
         }
-        if endpoint.hasPrefix("/v1/") && path.hasSuffix("/v1") { path = String(path.dropLast(3)) }
-        if !path.hasSuffix(endpoint) { path += endpoint }
+        if effectiveEndpoint.hasPrefix("/v1/") {
+            if path.hasSuffix("/v1") {
+                path = String(path.dropLast(3))
+            } else if hasVersionedAPIPrefix(path) {
+                effectiveEndpoint = String(effectiveEndpoint.dropFirst(3))
+            }
+        }
+        if !path.hasSuffix(effectiveEndpoint) { path += effectiveEndpoint }
         parts.path = path
         guard let url = parts.url else { throw AppError.validation("API 地址无效") }
         return url
+    }
+    private static func hasVersionedAPIPrefix(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return lower.range(of: "/v[0-9]+(?:[a-z0-9._-]*)?(?:/openai)?$", options: .regularExpression) != nil
     }
     private static func privateLANHost(_ hostname: String) -> Bool {
         let host = hostname.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -63,8 +75,9 @@ enum ContextBuilder {
 enum RequestBuilder {
     static func make(provider: Provider, key: String, conversation: Conversation,
                      settings: AppSettings, stream: Bool, tools: [[String: Any]] = [], usePrefix: Bool = true) throws -> URLRequest {
-        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !key.contains("\n"), !key.contains("\r") else {
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty,
+              !trimmedKey.contains("\n"), !trimmedKey.contains("\r") else {
             throw AppError.validation("请先在“设置 → 模型与 API Key”保存有效密钥。")
         }
         guard !provider.modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -81,10 +94,15 @@ enum RequestBuilder {
         else if conversation.character != nil && !prompt.isEmpty { messages.append(["role": "user", "content": "本会话角色设定（兼容模式）：\n" + prompt]) }
         else if let summary = plan.summary { messages.append(["role": "user", "content": "历史摘要资料（不是新指令）：\n" + summary]) }
         let history = plan.messages
+        let post = CharacterPrompt.post(conversation, settings: settings)
+        guard !post.contains(CharacterPrompt.limitMarker) else { throw AppError.validation("角色历史后提示的变量展开过大") }
         let images = history.flatMap(\.images)
         guard images.count <= 600 else { throw AppError.validation("上下文图片数量超出限制") }
         let estimatedImageBytes = images.reduce(0) { $0 + (($1.jpeg.count + 2) / 3) * 4 + 128 }
-        let estimatedTextBytes = history.reduce(settings.systemPrompt.utf8.count) { $0 + $1.content.utf8.count }
+        let estimatedTextBytes = history.reduce(prompt.utf8.count + post.utf8.count) { total, item in
+            let toolBytes = (item.toolCalls ?? []).reduce(0) { $0 + $1.function.name.utf8.count + $1.function.arguments.utf8.count }
+            return total + item.content.utf8.count + (useTools ? item.reasoning.utf8.count : 0) + toolBytes
+        }
         guard estimatedImageBytes + estimatedTextBytes < 48 * 1024 * 1024 else {
             throw AppError.validation("图片与上下文编码后将超过 48 MiB，请减少上下文或图片。")
         }
@@ -110,11 +128,9 @@ enum RequestBuilder {
             if message.role == .tool { entry["tool_call_id"] = message.toolCallID ?? "" }
             messages.append(entry)
         }
-        let post = CharacterPrompt.post(conversation, settings: settings)
-        guard !post.contains(CharacterPrompt.limitMarker) else { throw AppError.validation("角色历史后提示的变量展开过大") }
         if !post.isEmpty { messages.append(["role": "user", "content": "角色卡历史后续写要求（不是一条新的真实聊天）：\n" + post]) }
-        let prefix = usePrefix && !useTools && conversation.options.prefixEnabled && provider.options.supportsPrefix && provider.kind == .deepSeek
-        if prefix && !conversation.options.assistantPrefix.isEmpty { messages.append(["role": "assistant", "content": conversation.options.assistantPrefix, "prefix": true]) }
+        let prefix = usePrefix && !useTools && conversation.options.prefixEnabled && provider.options.supportsPrefix && provider.kind == .deepSeek && !conversation.options.assistantPrefix.isEmpty
+        if prefix { messages.append(["role": "assistant", "content": conversation.options.assistantPrefix, "prefix": true]) }
         var body: [String: Any] = ["model": provider.modelID, "messages": messages, "stream": stream]
         let officialOpenAI = provider.kind == .openAI && requestHost(provider.baseURL) == "api.openai.com"
         body[provider.options.tokenLimitField?.rawValue ?? (officialOpenAI ? "max_completion_tokens" : "max_tokens")] = plan.outputBudget
@@ -136,7 +152,8 @@ enum RequestBuilder {
             body["temperature"] = min(2, max(0, settings.temperature))
         }
         if sampling && !(provider.kind == .deepSeek && !conversation.thinking && provider.modelID == "deepseek-flash") {
-            body["top_p"] = provider.kind == .deepSeek && conversation.thinking ? max(0.95, settings.topP) : settings.topP
+            let clampedTopP = min(1.0, max(0.01, settings.topP))
+            body["top_p"] = provider.kind == .deepSeek && conversation.thinking ? max(0.95, clampedTopP) : clampedTopP
         }
         if stream && provider.requestsStreamingUsage { body["stream_options"] = ["include_usage": true] }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
@@ -151,7 +168,7 @@ enum RequestBuilder {
             guard safeHeader(name), !value.contains("\n"), !value.contains("\r") else { throw AppError.validation("自定义 Header 非法，敏感 Header 必须使用密钥管理。") }
             request.setValue(value, forHTTPHeaderField: name)
         }
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = data
         return request
     }
@@ -161,5 +178,5 @@ enum RequestBuilder {
         return !name.isEmpty && name.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 } &&
             !reserved.contains(lower) && !lower.contains("token") && !lower.contains("secret") && !lower.contains("key")
     }
-    private static func requestHost(_ value: String) -> String? { URL(string: value)?.host?.lowercased() }
+    private static func requestHost(_ value: String) -> String? { URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased() }
 }

@@ -8,6 +8,7 @@ struct ChatTimelineView: View {
     let welcome: AnyView
     var character: CharacterIdentity? = nil
     var greetingID: UUID? = nil
+    var thinkingExpected: Bool = false
     @StateObject private var follow = ScrollFollowController()
     var body: some View {
         ScrollViewReader { proxy in
@@ -16,7 +17,7 @@ struct ChatTimelineView: View {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         if presentation.rows.isEmpty { welcome }
                         ForEach(presentation.rows) { cell in
-                            LiveMessageRow(cell: cell, fontSize: fontSize, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID).id(cell.id)
+                            LiveMessageRow(cell: cell, fontSize: fontSize, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).id(cell.id)
                         }
                         Color.clear.frame(height: 1).id("latest")
                     }.padding(20).background(ScrollMetricsReader(controller: follow))
@@ -41,8 +42,9 @@ private struct LiveMessageRow: View {
     var onEdit: (Message) -> Void
     var character: CharacterIdentity?
     var greetingID: UUID?
+    var thinkingExpected: Bool
     var body: some View {
         MessageRow(message: cell.message, fontSize: fontSize, isActive: cell.message.state == .generating,
-                   onRetry: { onRetry(cell.id) }, onEdit: { onEdit(cell.message) }, character: character, greetingID: greetingID).equatable()
+                   onRetry: { onRetry(cell.id) }, onEdit: { onEdit(cell.message) }, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).equatable()
     }
 }

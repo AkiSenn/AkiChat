@@ -26,6 +26,9 @@ def main():
         assert not re.search(r"UserDefaults.*(?:key|Key)", text), path
         assert not re.search(r"(?:print|NSLog|debugPrint)\s*\(", text), f"Unexpected runtime logging: {path}"
         assert "serverTrust" not in text, f"TLS override: {path}"
+        for match in re.finditer(r"\bPicker\s*\(", text):
+            window = text[max(0, match.start() - 120):min(len(text), match.end() + 900)]
+            assert ("pickerStyle(" in window or "LabeledMenuRow(" in window), f"Unstyled Picker defaults to wheel on iOS 14: {path}"
     composer = (ROOT / "AkiChat/UI/ChatComposer.swift").read_text(encoding="utf-8")
     for callback in ["action: onThinking", "action: onSearch"]:
         assert callback in composer, callback

@@ -112,15 +112,17 @@ final class ChatRun: Cancellable {
                         guard self.rounds <= min(8, max(1, self.conversation.options.maxToolRounds)) else { self.fail(AppError.validation("已达到工具循环上限，内容已保留。")); return }
                         self.execute(snapshot.toolCalls, index: 0, assistantID: message.id)
                     } else {
-                        if self.definitions.isEmpty && self.conversation.options.prefixEnabled && self.provider.kind == .deepSeek && self.provider.options.supportsPrefix {
-                            self.conversation.messages[i].content = self.conversation.options.assistantPrefix + self.conversation.messages[i].content
-                        }
                         self.conversation.messages[i].sources = self.sources
                         self.terminal = true; self.publish("完成"); self.completion(.success(self.conversation.messages))
                     }
                 }
             })
         } catch { fail(error) }
+    }
+    private var activeAssistantPrefix: String {
+        guard definitions.isEmpty, conversation.options.prefixEnabled, provider.kind == .deepSeek,
+              provider.options.supportsPrefix, !conversation.options.assistantPrefix.isEmpty else { return "" }
+        return conversation.options.assistantPrefix
     }
     private func execute(_ calls: [ToolCall], index: Int, assistantID: UUID) {
         guard !terminal else { return }
@@ -144,7 +146,9 @@ final class ChatRun: Cancellable {
     }
     private func apply(_ snapshot: ChatSnapshot, to id: UUID) {
         guard let i = conversation.messages.firstIndex(where: { $0.id == id }) else { return }
-        conversation.messages[i].content = snapshot.content; conversation.messages[i].reasoning = snapshot.reasoning
+        let prefix = activeAssistantPrefix
+        conversation.messages[i].content = (prefix.isEmpty || snapshot.content.isEmpty) ? snapshot.content : (prefix + snapshot.content)
+        conversation.messages[i].reasoning = snapshot.reasoning
         conversation.messages[i].usage = snapshot.usage; conversation.messages[i].finishReason = snapshot.finishReason
         conversation.messages[i].toolCalls = snapshot.toolCalls.isEmpty ? nil : snapshot.toolCalls
     }
@@ -194,14 +198,50 @@ enum SummaryService {
         client.send(request, stream: false, onUpdate: { _ in }, completion: { result in
             completion(Result {
                 let snapshot = try result.get()
-                let text = snapshot.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard text.utf8.count <= 64000, let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: [String]],
-                      Set(object.keys).isSuperset(of: ["requirements", "facts", "names", "decisions", "open_tasks", "constraints", "references"]) else {
-                    throw AppError.validation("摘要格式无效，旧摘要未被覆盖。请重试或选择其他摘要模型。")
-                }
-                return SummaryVersion(text: text, coveredMessageIDs: input.coveredMessageIDs, usage: snapshot.usage, providerID: provider.id, modelID: provider.modelID)
+                let normalized = try normalizeSummaryJSON(snapshot.content)
+                return SummaryVersion(text: normalized, coveredMessageIDs: input.coveredMessageIDs, usage: snapshot.usage, providerID: provider.id, modelID: provider.modelID)
             })
         })
         return client
+    }
+    static func normalizeSummaryJSON(_ raw: String) throws -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") || text.hasPrefix("~~~") {
+            let lines = text.components(separatedBy: .newlines)
+            if lines.count >= 2 {
+                let body = lines.dropFirst().reversed().drop(while: { $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.hasPrefix("```") || $0.hasPrefix("~~~") }).reversed()
+                text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if !text.hasPrefix("{"), let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end {
+            text = String(text[start...end])
+        }
+        guard text.utf8.count <= 64000,
+              let rawObject = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw AppError.validation("摘要格式无效，旧摘要未被覆盖。请重试或选择其他摘要模型。")
+        }
+        let requiredKeys = ["requirements", "facts", "names", "decisions", "open_tasks", "constraints", "references"]
+        var cleaned: [String: [String]] = [:]
+        for key in requiredKeys {
+            guard let entry = rawObject[key] else {
+                throw AppError.validation("摘要格式无效，旧摘要未被覆盖。请重试或选择其他摘要模型。")
+            }
+            if entry is NSNull {
+                cleaned[key] = []
+            } else if let array = entry as? [Any] {
+                cleaned[key] = array.compactMap { item -> String? in
+                    if let s = item as? String { return s }
+                    if let n = item as? NSNumber { return n.stringValue }
+                    return nil
+                }
+            } else {
+                throw AppError.validation("摘要格式无效，旧摘要未被覆盖。请重试或选择其他摘要模型。")
+            }
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: cleaned, options: [.sortedKeys])
+        guard encoded.count <= 64000 else {
+            throw AppError.validation("摘要长度超出限制，旧摘要未被覆盖。")
+        }
+        return String(decoding: encoded, as: UTF8.self)
     }
 }

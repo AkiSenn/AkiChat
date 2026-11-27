@@ -39,12 +39,13 @@ def generate():
     group = obj("main-group", f"isa = PBXGroup; children = {array(source_refs + test_refs + ui_refs + [products])}; sourceTree = {q('<group>')};")
     for name, kind, files in [("app-sources", "PBXSourcesBuildPhase", source_builds), ("test-sources", "PBXSourcesBuildPhase", test_builds), ("ui-sources", "PBXSourcesBuildPhase", ui_builds), ("ui-frameworks", "PBXFrameworksBuildPhase", []), ("app-resources", "PBXResourcesBuildPhase", resources), ("app-frameworks", "PBXFrameworksBuildPhase", []), ("test-frameworks", "PBXFrameworksBuildPhase", [])]:
         obj(name, f"isa = {kind}; buildActionMask = 2147483647; files = {array(files)}; runOnlyForDeploymentPostprocessing = 0;")
-    common = {"IPHONEOS_DEPLOYMENT_TARGET": "14.0", "SWIFT_VERSION": "5.0", "CLANG_ENABLE_MODULES": "YES", "SDKROOT": "iphoneos", "OTHER_LDFLAGS": "$(inherited) -lz", "TARGETED_DEVICE_FAMILY": "1", "ENABLE_STRICT_OBJC_MSGSEND": "YES", "CLANG_WARN_UNGUARDED_AVAILABILITY": "YES_AGGRESSIVE"}
+    common = {"IPHONEOS_DEPLOYMENT_TARGET": "14.0", "SWIFT_VERSION": "5.0", "CLANG_ENABLE_MODULES": "YES", "SDKROOT": "iphoneos", "TARGETED_DEVICE_FAMILY": "1", "ENABLE_STRICT_OBJC_MSGSEND": "YES", "CLANG_WARN_UNGUARDED_AVAILABILITY": "YES_AGGRESSIVE"}
     for owner in ["project", "app", "tests", "ui-tests"]:
         configs = []
         for configuration in ["Debug", "Release"]:
             settings = dict(common)
             settings.update({"DEBUG_INFORMATION_FORMAT": "dwarf-with-dsym" if configuration == "Release" else "dwarf", "SWIFT_OPTIMIZATION_LEVEL": "-O" if configuration == "Release" else "-Onone"})
+            if owner != "project": settings["OTHER_LDFLAGS"] = "$(inherited) -lz"
             if configuration == "Debug": settings.update({"SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG", "ENABLE_TESTABILITY": "YES", "ONLY_ACTIVE_ARCH": "YES"})
             if owner == "app":
                 settings.update({"PRODUCT_BUNDLE_IDENTIFIER": "com.akisenn.akichat", "PRODUCT_NAME": "AkiChat", "INFOPLIST_FILE": "AkiChat/Info.plist", "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "CODE_SIGNING_ALLOWED": "NO", "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks", "SWIFT_EMIT_LOC_STRINGS": "NO"})

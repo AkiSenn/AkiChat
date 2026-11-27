@@ -71,11 +71,17 @@ enum ContextManager {
             return result
         }
     }
-    static func plan(provider: Provider, conversation: Conversation, settings: AppSettings, tools: Bool) throws -> ContextPlan {
+    private static func resolvedBudgets(provider: Provider, conversation: Conversation, settings: AppSettings) -> (total: Int, output: Int) {
         let options = conversation.options.context
         let budget = max(512, min(provider.options.contextWindow, options.inputBudget))
         let requestedOutput = conversation.advanced == nil ? settings.maxTokens : options.outputBudget
         let output = min(max(256, requestedOutput), max(256, provider.options.outputLimit), max(256, budget / 2))
+        return (budget, output)
+    }
+    static func plan(provider: Provider, conversation: Conversation, settings: AppSettings, tools: Bool) throws -> ContextPlan {
+        let options = conversation.options.context
+        let budgets = resolvedBudgets(provider: provider, conversation: conversation, settings: settings)
+        let budget = budgets.total, output = budgets.output
         let prompt = PromptResolver.effective(provider: provider, conversation: conversation, settings: settings)
         let overhead = ((provider.options.supportsSystem || conversation.character != nil) ? estimate(prompt) : 0) + (tools ? 900 : 0) + 64 + (conversation.character == nil ? 0 : estimate(CharacterPrompt.post(conversation, settings: settings)) + 64)
         let reasoning = tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)
@@ -91,6 +97,7 @@ enum ContextManager {
             let covered = Set(active.coveredMessageIDs)
             groups = groups.filter { !$0.allSatisfy { covered.contains($0.id) } }
         }
+        let uncoveredBeforeWindow = groups
         if strategy == .window { groups = Array(groups.suffix(keep)) }
         let summary = active?.text
         let summaryCost = summary.map(estimate) ?? 0
@@ -98,32 +105,40 @@ enum ContextManager {
         if strategy == .full && cost(groups) + output > budget { throw AppError.validation("完整历史超过上下文预算，请选择滑动窗口、摘要或提高预算；本地原始记录会保留。") }
         while groups.count > 1 && cost(groups) + output > budget { groups.removeFirst() }
         guard cost(groups) + output <= budget else { throw AppError.validation("当前消息、提示词或工具结果已超过上下文预算，请减少附件/消息长度或提高预算。") }
+        let thresholdTokens = Int(Double(budget) * min(0.9, max(0.5, options.threshold)))
+        let needsCompression = options.autoCompress && strategy != .window && fullCount > keep && cost(uncoveredBeforeWindow) + output >= thresholdTokens
         return ContextPlan(messages: CharacterPrompt.greeting(in: conversation, groups: groups) + groups.flatMap { $0 }, summary: summary, estimatedTokens: cost(groups), fullEstimate: fullEstimate,
             totalBudget: budget, outputBudget: output, omittedTurns: fullCount - groups.count,
-            needsCompression: options.autoCompress && strategy != .window && fullEstimate + output >= Int(Double(budget) * min(0.9, max(0.5, options.threshold))) && fullCount > max(1, options.recentTurns))
+            needsCompression: needsCompression)
     }
     static func shouldCompress(provider: Provider, conversation: Conversation, settings: AppSettings, tools: Bool) -> Bool {
         let options = conversation.options.context
         guard options.autoCompress, options.strategy != .window else { return false }
         let groups = turns(conversation.messages, tools: tools)
-        let budget = min(provider.options.contextWindow, options.inputBudget)
+        let keep = max(1, options.recentTurns) + (groups.last?.last?.role == .user ? 1 : 0)
+        guard groups.count > keep else { return false }
+        let budgets = resolvedBudgets(provider: provider, conversation: conversation, settings: settings)
         let prompt = PromptResolver.effective(provider: provider, conversation: conversation, settings: settings)
+        let overhead = ((provider.options.supportsSystem || conversation.character != nil) ? estimate(prompt) : 0) + (tools ? 900 : 0) + 64 + (conversation.character == nil ? 0 : estimate(CharacterPrompt.post(conversation, settings: settings)) + 64)
         let covered = Set(conversation.activeSummary?.coveredMessageIDs ?? [])
         let uncovered = groups.filter { group in !group.allSatisfy { covered.contains($0.id) } }
-        let input = estimate(uncovered.flatMap { $0 }, reasoning: tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)) + estimate(prompt) + (conversation.character == nil ? 0 : estimate(CharacterPrompt.post(conversation, settings: settings)) + estimate(CharacterPrompt.greeting(in: conversation, groups: groups), reasoning: false)) + estimate(conversation.activeSummary?.text ?? "") + (tools ? 900 : 64)
-        let keep = max(1, options.recentTurns) + (groups.last?.last?.role == .user ? 1 : 0)
-        return groups.count > keep && Int(Double(input) * min(2, max(0.5, options.calibration ?? 1))) + options.outputBudget >= Int(Double(budget) * min(0.9, max(0.5, options.threshold)))
+        let reasoning = tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)
+        let summaryCost = conversation.activeSummary.map { estimate($0.text) } ?? 0
+        let rawInput = estimate(CharacterPrompt.greeting(in: conversation, groups: uncovered) + uncovered.flatMap { $0 }, reasoning: reasoning) + overhead + summaryCost
+        let scaled = Int(ceil(Double(rawInput) * min(2, max(0.5, options.calibration ?? 1))))
+        return scaled + budgets.output >= Int(Double(budgets.total) * min(0.9, max(0.5, options.threshold)))
     }
     static func compressionInput(conversation: Conversation, provider: Provider) throws -> CompressionInput {
         let groups = turns(conversation.messages)
         let keep = max(1, conversation.options.context.recentTurns) + (groups.last?.last?.role == .user ? 1 : 0)
         guard groups.count > keep else { throw AppError.validation("尚无可压缩的旧轮次，最近 \(keep) 轮将完整保留。") }
         let previous = conversation.activeSummary
-        let covered = Set(previous?.coveredMessageIDs ?? [])
+        let previousIDs = previous?.coveredMessageIDs ?? []
+        let covered = Set(previousIDs)
         let pending = groups.dropLast(keep).filter { !$0.allSatisfy { covered.contains($0.id) } }
         let budget = max(512, provider.options.contextWindow - min(4096, provider.options.outputLimit) - 1024)
         var selected: [[Message]] = []
-        var count = estimate(previous?.text ?? "")
+        var count = previous.map { estimate($0.text) } ?? 0
         for group in pending {
             let extra = estimate(group, reasoning: false)
             if count + extra > budget { break }
@@ -136,6 +151,8 @@ enum ContextManager {
             if let calls = message.toolCalls { text += "\n工具: " + calls.map { $0.function.name + " " + $0.function.arguments }.joined(separator: "\n") }
             return text
         }.joined(separator: "\n\n")
-        return CompressionInput(text: "既有摘要（如有）：\n\(previous?.text ?? "无")\n\n新增历史资料：\n\(body)", coveredMessageIDs: Array(covered) + selected.flatMap { $0 }.map(\.id))
+        var seen = Set<UUID>()
+        let allCovered = (previousIDs + selected.flatMap { $0 }.map(\.id)).filter { seen.insert($0).inserted }
+        return CompressionInput(text: "既有摘要（如有）：\n\(previous?.text ?? "无")\n\n新增历史资料：\n\(body)", coveredMessageIDs: allCovered)
     }
 }

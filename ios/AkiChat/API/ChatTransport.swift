@@ -102,7 +102,9 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         if let error = error { complete(.failure(error)); return }
         do {
             if stream {
-                _ = try parser.finish()
+                for event in try parser.finish() {
+                    if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { sawDone = true }
+                }
                 guard sawDone || sawFinish else { throw AppError.interrupted }
             } else { try consume(ChatEnvelope.decode(buffer)) }
             completeSuccess()
@@ -113,13 +115,13 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         if let choice = envelope.choices?.first {
             let part = stream ? choice.delta : choice.message
             snapshot.content += part?.content ?? ""
-            snapshot.reasoning += part?.reasoning_content ?? ""
+            snapshot.reasoning += part?.reasoningText ?? ""
             for (position, delta) in (part?.tool_calls ?? []).enumerated() {
                 let index = delta.index ?? position
                 guard index >= 0, index < 8 else { throw AppError.validation("单轮最多 8 个工具调用") }
                 var call = toolParts[index] ?? ToolCall(id: "", function: .init(name: "", arguments: ""))
-                if let id = delta.id { call.id = id }
-                if let type = delta.type { call.type = type }
+                if let id = delta.id, !id.isEmpty { call.id = id }
+                if let type = delta.type, !type.isEmpty { call.type = type }
                 call.function.name += delta.function?.name ?? ""
                 call.function.arguments += delta.function?.arguments ?? ""
                 guard call.function.arguments.utf8.count <= 65536, call.function.name.count <= 128, call.id.count <= 256 else { throw AppError.validation("工具参数超出长度限制") }
@@ -141,7 +143,8 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         DispatchQueue.main.async { callback?(value) }
     }
     private func completeSuccess() {
-        if snapshot.content.isEmpty && snapshot.toolCalls.isEmpty { complete(.failure(AppError.empty)) }
+        let reasoningTruncated = !snapshot.reasoning.isEmpty && snapshot.finishReason == "length"
+        if snapshot.content.isEmpty && snapshot.toolCalls.isEmpty && !reasoningTruncated { complete(.failure(AppError.empty)) }
         else { complete(.success(snapshot)) }
     }
     private func complete(_ result: Result<ChatSnapshot, Error>) {

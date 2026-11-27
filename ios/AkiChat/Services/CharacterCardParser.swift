@@ -40,8 +40,9 @@ enum CharacterCardParser {
               (spec == "chara_card_v2" && version == "2.0") || (spec == "chara_card_v3" && version == "3.0") else { throw CharacterImportError.unsupported }
         guard let value = root["data"] as? [String: Any] else { throw CharacterImportError.invalid }
         func text(_ key: String, required: Bool = false) throws -> String {
-            if value[key] == nil && !required { return "" }
-            guard let text = value[key] as? String else { throw CharacterImportError.invalid }
+            let entry = value[key]
+            if (entry == nil || entry is NSNull) && !required { return "" }
+            guard let text = entry as? String else { throw CharacterImportError.invalid }
             guard text.utf8.count <= 65536 else { throw CharacterImportError.limit("单项文字最多 64 KiB") }
             return text
         }
@@ -53,15 +54,23 @@ enum CharacterCardParser {
             guard rows.count <= 256 else { throw CharacterImportError.limit("世界书最多 256 条") }
             let entries = try rows.enumerated().map { index, row -> LoreEntry in
                 guard let content = row["content"] as? String, content.utf8.count <= 8192 else { throw CharacterImportError.limit("世界书单条最多 8 KiB") }
-                let keys = try strings(row["keys"], count: 8, length: 128)
-                let secondary = try strings(row["secondary_keys"], count: 8, length: 128)
-                let position = row["position"] as? String ?? "after_char"
-                let ext = row["extensions"] as? [String: Any] ?? [:]
-                // Advanced decorators/extensions are preserved in rawJSON, never silently executed.
-                let supported = ext.isEmpty && row["use_regex"] as? Bool != true && !content.contains("@@") &&
-                    row["priority"] == nil && ["before_char", "after_char"].contains(position) && !keys.contains { $0.hasPrefix("/") && $0.dropFirst().contains("/") }
-                for flag in ["enabled", "constant", "selective", "case_sensitive"] where row[flag] != nil {
-                    guard let value = row[flag], CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { throw CharacterImportError.invalid }
+                let keys = try strings(row["keys"], count: 64, length: 128)
+                let secondary = try strings(row["secondary_keys"], count: 64, length: 128)
+                let rawPosition = row["position"] as? String
+                let position = (rawPosition == nil || rawPosition!.isEmpty) ? "after_char" : rawPosition!
+                let extEntry = row["extensions"]
+                let ext: [String: Any]
+                if extEntry == nil || extEntry is NSNull { ext = [:] }
+                else if let dict = extEntry as? [String: Any] { ext = dict }
+                else { throw CharacterImportError.invalid }
+                // Standard CCv2 priority and neutral SillyTavern bookkeeping extensions are allowed;
+                // active conditional/probabilistic/script/regex rules remain preserved-only.
+                let supported = isNeutralLoreExtensions(ext) && row["use_regex"] as? Bool != true && !content.contains("@@") &&
+                    ["before_char", "after_char"].contains(position) && !keys.contains { $0.hasPrefix("/") && $0.dropFirst().contains("/") }
+                for flag in ["enabled", "constant", "selective", "case_sensitive"] {
+                    if let flagValue = row[flag], !(flagValue is NSNull) {
+                        guard CFGetTypeID(flagValue as CFTypeRef) == CFBooleanGetTypeID() else { throw CharacterImportError.invalid }
+                    }
                 }
                 return LoreEntry(id: index, keys: keys, secondaryKeys: secondary, content: content,
                     enabled: row["enabled"] as? Bool ?? true, constant: row["constant"] as? Bool ?? false,
@@ -72,7 +81,7 @@ enum CharacterCardParser {
                 rawJSON: try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]),
                 budget: min(1024, max(0, raw["token_budget"] as? Int ?? 1024)), scanDepth: min(12, max(1, raw["scan_depth"] as? Int ?? 6)))
         }
-        guard value["extensions"] == nil || value["extensions"] is [String: Any] else { throw CharacterImportError.invalid }
+        guard value["extensions"] == nil || value["extensions"] is NSNull || value["extensions"] is [String: Any] else { throw CharacterImportError.invalid }
         let fields = try CharacterFields(name: name, description: text("description", required: true), personality: text("personality", required: true),
             scenario: text("scenario", required: true), firstMessage: text("first_mes", required: true), examples: text("mes_example", required: true),
             alternateGreetings: strings(value["alternate_greetings"], count: 64, length: 16384), systemPrompt: text("system_prompt"), postHistory: text("post_history_instructions"),
@@ -80,8 +89,38 @@ enum CharacterCardParser {
             extensionsJSON: JSONSerialization.data(withJSONObject: value["extensions"] as? [String: Any] ?? [:], options: [.sortedKeys]), book: book)
         return CharacterRecord(spec: spec, fields: fields, rawJSON: data)
     }
+    private static func isNeutralLoreExtensions(_ ext: [String: Any]) -> Bool {
+        for (key, value) in ext {
+            if value is NSNull { continue }
+            switch key {
+            case "position":
+                if let n = value as? Int, (n == 0 || n == 1) { continue }
+                if let s = value as? String, ["before_char", "after_char", ""].contains(s) { continue }
+                return false
+            case "probability":
+                guard let n = value as? NSNumber, n.doubleValue >= 100 else { return false }
+            case "useProbability", "exclude_recursion", "prevent_recursion", "delay_until_recursion",
+                 "addMemo", "ignoreBudget", "match_persona_description", "match_character_description",
+                 "match_character_personality", "match_character_depth_prompt", "match_scenario", "match_creator_notes":
+                continue
+            case "selectiveLogic", "sticky", "cooldown", "delay":
+                guard let n = value as? NSNumber, n.intValue == 0 else { return false }
+            case "group", "automation_id":
+                guard let s = value as? String, s.isEmpty else { return false }
+            case "comment":
+                guard value is String else { return false }
+            case "group_override", "use_group_scoring", "vectorized", "match_whole_words":
+                guard let b = value as? Bool, !b else { return false }
+            case "depth", "role", "display_index", "group_weight", "scan_depth", "case_sensitive", "uid", "id", "order", "outletName":
+                continue
+            default:
+                return false
+            }
+        }
+        return true
+    }
     private static func strings(_ input: Any?, count: Int, length: Int) throws -> [String] {
-        guard let input = input else { return [] }
+        guard let input = input, !(input is NSNull) else { return [] }
         guard let values = input as? [String] else { throw CharacterImportError.invalid }
         guard values.count <= count, values.allSatisfy({ $0.utf8.count <= length }) else { throw CharacterImportError.limit("文字列表超过数量或长度上限") }
         return values
@@ -149,7 +188,8 @@ enum CharacterCardParser {
                 guard decoded.count <= jsonLimit else { throw CharacterImportError.limit("角色 JSON 最多 512 KiB") }
                 do {
                     let value = try json(decoded)
-                    if value.spec == (key == "ccv3" ? "chara_card_v3" : "chara_card_v2") { selected = value; break }
+                    if key == "ccv3" && value.spec == "chara_card_v3" { selected = value; break }
+                    if key == "chara" && (value.spec == "chara_card_v2" || value.spec == "chara_card_v3") { selected = value; break }
                 } catch CharacterImportError.limit(let reason) { throw CharacterImportError.limit(reason) }
                 catch { /* Try another valid metadata candidate, preferring V3. */ }
                 warnings.append("有一段 \(key) 元数据无效；已尝试其他有效版本。")

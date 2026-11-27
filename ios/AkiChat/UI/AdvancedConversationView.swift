@@ -50,14 +50,18 @@ struct AdvancedConversationView: View {
             }))
             Text("触发阈值 \(Int((store.current?.options.context.threshold ?? 0.75) * 100))%").font(.subheadline)
             Slider(value: option(\.context.threshold), in: 0.5...0.9, step: 0.05)
-            Picker("摘要服务商 / 默认模型", selection: option(\.context.summaryProviderID)) {
-                Text("跟随当前模型").tag(nil as UUID?)
-                ForEach(store.providers) { Text($0.name + " / " + $0.displayName).tag(Optional($0.id)) }
+            LabeledMenuRow("摘要服务商") {
+                Picker("摘要服务商 / 默认模型", selection: option(\.context.summaryProviderID)) {
+                    Text("跟随当前模型").tag(nil as UUID?)
+                    ForEach(store.providers) { Text($0.name + " / " + $0.displayName).tag(Optional($0.id)) }
+                }
             }
             if let id = store.current?.options.context.summaryProviderID {
-                Picker("摘要模型", selection: option(\.context.summaryModelID)) {
-                    Text("使用服务商默认模型").tag(nil as String?)
-                    ForEach(store.models(for: id)) { Text($0.name).tag(Optional($0.id)) }
+                LabeledMenuRow("摘要模型") {
+                    Picker("摘要模型", selection: option(\.context.summaryModelID)) {
+                        Text("使用服务商默认模型").tag(nil as String?)
+                        ForEach(store.models(for: id)) { Text($0.name).tag(Optional($0.id)) }
+                    }
                 }
             }
             Button("立即压缩旧历史") { store.compressNow() }.frame(minHeight: 44).disabled(store.isGenerating)
@@ -146,9 +150,15 @@ struct NumberField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
-            TextField(title, text: $text, onCommit: commit).keyboardType(.numberPad)
+            NumberPadTextField(placeholder: title, text: $text, onCommit: commit)
+                .frame(height: 38)
                 .onChange(of: text) { new in if let number = Int(new), range.contains(number) { value = number } }
         }.onAppear { text = String(value) }.onChange(of: value) { text = String($0) }.onDisappear(perform: commit)
     }
-    private func commit() { if let number = Int(text) { value = min(range.upperBound, max(range.lowerBound, number)) }; text = String(value) }
+    private func commit() {
+        if let number = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            value = min(range.upperBound, max(range.lowerBound, number))
+        }
+        text = String(value)
+    }
 }

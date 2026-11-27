@@ -7,10 +7,12 @@ struct SearchPanel: View {
     @State private var sourceName = "DeepSeek 搜索"
     @State private var key = ""
     @State private var status = ""
+    @State private var autoRejectedNotice = false
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(spacing: 18) {
+                    NoticeBanner()
                     modeCard
                     sourceCard
                     privacyCard
@@ -23,14 +25,22 @@ struct SearchPanel: View {
     private var modeCard: some View {
         Card {
             Text("搜索模式").font(.headline)
-            Picker("搜索模式", selection: Binding(get: { store.current?.options.searchMode ?? .off }, set: { store.setSearchMode($0) })) {
+            Picker("搜索模式", selection: Binding(get: { store.current?.options.searchMode ?? .off }, set: { next in
+                if next == .automatic && store.provider?.options.supportsTools != true {
+                    autoRejectedNotice = true
+                } else {
+                    autoRejectedNotice = false
+                    store.setSearchMode(next)
+                }
+            })) {
                 Text("关闭").tag(SearchMode.off)
                 Text("自动搜索").tag(SearchMode.automatic).disabled(store.provider?.options.supportsTools != true)
                 Text("每次搜索").tag(SearchMode.always)
             }.pickerStyle(SegmentedPickerStyle()).disabled(store.isGenerating).accessibilityIdentifier("search-mode-picker")
             Text("每次消息都搜索：发送前执行真实搜索，再把带链接的参考资料交给当前模型。").font(.caption).foregroundColor(.secondary)
             if store.provider?.options.supportsTools != true {
-                Text("当前模型不支持自动工具搜索；可选择每次搜索。客户端预搜索不会伪装成模型主动调用工具。").font(.footnote).foregroundColor(.secondary).accessibilityIdentifier("search-auto-unavailable")
+                Text("当前模型不支持自动工具搜索；可选择每次搜索。客户端预搜索不会伪装成模型主动调用工具。")
+                    .font(.footnote).foregroundColor(autoRejectedNotice ? .orange : .secondary).accessibilityIdentifier("search-auto-unavailable")
             }
             if store.isGenerating { Text("正在生成，设置只读；请停止后修改。").font(.caption).foregroundColor(.secondary) }
         }
@@ -38,10 +48,12 @@ struct SearchPanel: View {
     private var sourceCard: some View {
         Card {
             Text("搜索来源").font(.headline)
-            Picker("DeepSeek 官方搜索", selection: Binding(get: { store.settings.options.searchProviderID }, set: { store.selectSearchProvider($0) })) {
-                Text("首个 DeepSeek 官方配置").tag(nil as UUID?)
-                ForEach(store.searchProviders) { Text($0.name).tag(Optional($0.id)) }
-            }.accessibilityIdentifier("search-provider-picker").disabled(store.isGenerating)
+            LabeledMenuRow("DeepSeek 官方搜索") {
+                Picker("DeepSeek 官方搜索", selection: Binding(get: { store.settings.options.searchProviderID }, set: { store.selectSearchProvider($0) })) {
+                    Text("首个 DeepSeek 官方配置").tag(nil as UUID?)
+                    ForEach(store.searchProviders) { Text($0.name).tag(Optional($0.id)) }
+                }.accessibilityIdentifier("search-provider-picker").disabled(store.isGenerating)
+            }
             Text(store.searchCredentialAvailable ? "搜索使用此来源独立保存的密钥；聊天继续使用当前聊天模型的密钥。" : "尚无可用的搜索密钥，请添加搜索来源。")
                 .font(.caption).foregroundColor(.secondary)
             DisclosureGroup("添加搜索来源", isExpanded: $adding) {

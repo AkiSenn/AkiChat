@@ -9,10 +9,12 @@ struct MessageRow: View, Equatable {
     var onEdit: () -> Void
     var character: CharacterIdentity? = nil
     var greetingID: UUID? = nil
+    var thinkingExpected: Bool = false
     @State private var expanded = false
     @State private var toolsExpanded = false
+    @State private var copied = false
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.message == rhs.message && lhs.fontSize == rhs.fontSize && lhs.isActive == rhs.isActive && lhs.character == rhs.character && lhs.greetingID == rhs.greetingID
+        lhs.message == rhs.message && lhs.fontSize == rhs.fontSize && lhs.isActive == rhs.isActive && lhs.character == rhs.character && lhs.greetingID == rhs.greetingID && lhs.thinkingExpected == rhs.thinkingExpected
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -25,7 +27,7 @@ struct MessageRow: View, Equatable {
                 Spacer()
                 if isActive { ProgressView().scaleEffect(0.7) }
             }
-            if !message.reasoning.isEmpty || (isActive && message.content.isEmpty) {
+            if !message.reasoning.isEmpty || (isActive && message.content.isEmpty && thinkingExpected) {
                 VStack(alignment: .leading, spacing: 8) {
                     Button { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } } label: {
                         HStack {
@@ -35,8 +37,10 @@ struct MessageRow: View, Equatable {
                             Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         }.font(.system(size: 12, weight: .medium)).foregroundColor(.secondary)
                     }
-                    if expanded { NativeRichText(text: message.reasoning, size: max(12, fontSize - 2), color: .secondaryLabel) }
+                    if expanded && !message.reasoning.isEmpty { NativeRichText(text: message.reasoning, size: max(12, fontSize - 2), color: .secondaryLabel) }
                 }.padding(12).background(Theme.accent.opacity(0.055)).cornerRadius(12)
+            } else if isActive && message.content.isEmpty {
+                Text("正在生成…").font(.system(size: 12, weight: .medium)).foregroundColor(.secondary)
             }
             ForEach(message.images) { attachment in
                 AttachmentThumbnail(attachment: attachment).frame(maxHeight: 220).cornerRadius(12)
@@ -74,7 +78,11 @@ struct MessageRow: View, Equatable {
             }
             if !isActive {
                 HStack(spacing: 20) {
-                    Button { UIPasteboard.general.string = message.content } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }.accessibilityLabel("复制消息")
+                    Button {
+                        UIPasteboard.general.string = message.content.isEmpty ? message.reasoning : message.content
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44) }.accessibilityLabel("复制消息")
                     if message.role == .user {
                         Button(action: onEdit) { Image(systemName: "pencil").frame(width: 44, height: 44) }.accessibilityLabel("编辑并重新发送")
                     } else if message.id != greetingID {

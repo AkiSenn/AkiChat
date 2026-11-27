@@ -46,17 +46,21 @@ struct PromptLibraryView: View {
             }.padding(18)
         }.background(Theme.background).navigationTitle("提示词预设")
             .sheet(item: $sheet) { destination in
-                switch destination {
-                case .edit(let p): PresetEditor(preset: p).environmentObject(store)
-                case .share(let file): ShareSheet(url: file.url)
-                }
+                Group {
+                    switch destination {
+                    case .edit(let p): PresetEditor(preset: p).environmentObject(store)
+                    case .share(let file): ShareSheet(url: file.url)
+                    }
+                }.applyAppAppearance(store.settings.appearance)
             }
             .alert(item: $deleting) { p in Alert(title: Text("删除预设？"), message: Text(p.name), primaryButton: .destructive(Text("删除")) { store.deletePreset(p.id) }, secondaryButton: .cancel(Text("取消"))) }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 do {
-                    let url = try result.get(); let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    try store.importPresets(Data(contentsOf: url, options: .mappedIfSafe))
+                    let url = try result.get()
+                    BoundedFileReader.read(url, maxBytes: 1024 * 1024, limitMessage: "预设文件不得超过 1 MiB") { loaded in
+                        do { try store.importPresets(try loaded.get()) }
+                        catch { store.notice = error.localizedDescription }
+                    }
                 } catch { store.notice = error.localizedDescription }
             }
     }

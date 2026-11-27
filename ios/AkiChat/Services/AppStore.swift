@@ -30,6 +30,8 @@ final class AppStore: ObservableObject {
         case conversations = "conversations.v1", providers = "providers.v1", settings = "settings.v1", catalogs = "catalogs.v2", characters = "characters.v1"
     }
     private var dirtyRecords = Set(RecordKey.allCases)
+    private var dirtyConversationIDs: Set<UUID> = []
+    private var deletedConversationIDs: Set<UUID> = []
     private var database: RecordDatabase?
     private let modelListCache = ModelListCache()
     private let disk = DispatchQueue(label: "app.akichat.persistence", qos: .utility)
@@ -78,10 +80,11 @@ final class AppStore: ObservableObject {
             if settings.advanced == nil { settings.options = settings.options }
             // Snapshot the former shared consent once; summary changes must never re-authorize search.
             if settings.options.searchConsent == nil { settings.options.searchConsent = settings.options.externalConsent }
-            conversations = try db.load("conversations.v1", as: [Conversation].self) ?? []
+            conversations = try db.loadConversations() ?? []
             for i in conversations.indices {
                 for j in conversations[i].messages.indices where conversations[i].messages[j].state == .generating {
                     conversations[i].messages[j].state = .stopped
+                    dirtyConversationIDs.insert(conversations[i].id)
                 }
             }
             database = db
@@ -106,17 +109,20 @@ final class AppStore: ObservableObject {
     private func mutate(messagesChanged: Bool = true, _ action: (inout Conversation) -> Void) {
         guard let i = conversations.firstIndex(where: { $0.id == selectedID }) else { return }
         let oldProvider = conversations[i].providerID, oldModel = conversations[i].options.modelID
-        action(&conversations[i]); renderRevision += 1
+        action(&conversations[i]); dirtyConversationIDs.insert(conversations[i].id); renderRevision += 1
         if messagesChanged { chat.reconcile(conversations[i].messages) }
         if conversations[i].providerID != oldProvider || conversations[i].options.modelID != oldModel { resolveProvider() }
     }
     func setDraft(_ value: String) {
-        composer.text = value; dirtyRecords.insert(.conversations); persist()
+        composer.text = value; dirtyRecords.insert(.conversations)
+        if let id = selectedID { dirtyConversationIDs.insert(id) }
+        persist()
     }
     private func commitDraft() {
         guard let i = conversations.firstIndex(where: { $0.id == selectedID }),
               conversations[i].draft != composer.text || conversations[i].draftImages != composer.images else { return }
         conversations[i].draft = composer.text; conversations[i].draftImages = composer.images
+        dirtyConversationIDs.insert(conversations[i].id)
     }
     func exportConversations() -> [Conversation] { commitDraft(); return conversations }
     private func loadSelection() {
@@ -140,7 +146,13 @@ final class AppStore: ObservableObject {
         }; persist()
     }
     var searchConsent: Bool { settings.options.searchConsent ?? settings.options.externalConsent }
-    var searchProviders: [Provider] { providers.filter { $0.kind == .deepSeek && URL(string: $0.baseURL)?.scheme == "https" && URL(string: $0.baseURL)?.host == "api.deepseek.com" } }
+    var searchProviders: [Provider] {
+        providers.filter {
+            let trimmed = $0.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard $0.kind == .deepSeek, let url = URL(string: trimmed) else { return false }
+            return url.scheme?.lowercased() == "https" && url.host?.lowercased() == "api.deepseek.com"
+        }
+    }
     var searchProvider: Provider? {
         if let id = settings.options.searchProviderID { return searchProviders.first { $0.id == id } }
         return searchProviders.first
@@ -177,7 +189,7 @@ final class AppStore: ObservableObject {
         let selected = provider
         var c = Conversation(providerID: selected?.id ?? p.id)
         if let modelID = selected?.modelID { c.options.modelID = modelID }
-        conversations.insert(c, at: 0); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
+        conversations.insert(c, at: 0); dirtyConversationIDs.insert(c.id); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
     }
     private func hasCharacterCapacity(_ value: CharacterRecord) -> Bool {
         var bytes: Int = value.storageBytes
@@ -200,7 +212,10 @@ final class AppStore: ObservableObject {
     private func acceptCharacter(_ result: Result<CharacterRecord, Error>, completion: (Result<UUID, Error>) -> Void) {
         do {
             let value: CharacterRecord = try result.get()
-            guard hasCharacterCapacity(value), !characters.contains(where: { $0.id == value.id }) else { throw CharacterImportError.limit("角色数量、容量超限或已保存") }
+            guard hasCharacterCapacity(value), !characters.contains(where: { $0.id == value.id }) else {
+                if let assetID = value.originalPNGAssetID { disk.async { CharacterAssetStore.delete(id: assetID) } }
+                throw CharacterImportError.limit("角色数量、容量超限或已保存")
+            }
             characters.append(value); persist(immediate: true); completion(.success(value.id))
         } catch { completion(.failure(error)) }
     }
@@ -210,7 +225,18 @@ final class AppStore: ObservableObject {
         for card in additions { bytes += card.storageBytes }
         return bytes <= 64 * 1024 * 1024
     }
-    func deleteCharacter(_ id: UUID) { characters.removeAll { $0.id == id }; persist(immediate: true) }
+    private func deleteCharacterAssetIfUnreferenced(_ assetID: UUID?) {
+        guard let assetID = assetID else { return }
+        let inLibrary = characters.contains { $0.originalPNGAssetID == assetID }
+        let inChats = conversations.contains { $0.character?.snapshot.originalPNGAssetID == assetID }
+        if !inLibrary && !inChats { disk.async { CharacterAssetStore.delete(id: assetID) } }
+    }
+    func deleteCharacter(_ id: UUID) {
+        let removedAsset = characters.first(where: { $0.id == id })?.originalPNGAssetID
+        characters.removeAll { $0.id == id }
+        deleteCharacterAssetIfUnreferenced(removedAsset)
+        persist(immediate: true)
+    }
     func newCharacterConversation(_ card: CharacterRecord, greeting: Int, providerID: UUID, modelID: String) throws {
         guard !isGenerating else { throw AppError.validation("请先停止生成，再创建角色对话。") }
         try CharacterCardParser.validate(card)
@@ -226,7 +252,7 @@ final class AppStore: ObservableObject {
         let message = text.isEmpty ? nil : Message(role: .assistant, content: text)
         if let message = message { c.messages = [message] }
         c.character = CharacterBinding(characterID: card.id, snapshot: card, greetingMessageID: message?.id)
-        conversations.insert(c, at: 0); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
+        conversations.insert(c, at: 0); dirtyConversationIDs.insert(c.id); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
     }
     func selectConversation(_ id: UUID) { stop(); commitDraft(); selectedID = id; loadSelection(); renderRevision += 1; persist(immediate: true) }
     func selectProvider(_ id: UUID) { guard !isGenerating else { return }; mutate(messagesChanged: false) { $0.providerID = id; $0.options.modelID = nil }; persist() }
@@ -250,16 +276,44 @@ final class AppStore: ObservableObject {
     func filteredModels(for id: UUID, query: String, favoritesOnly: Bool = false) -> [ModelRecord] {
         modelListCache.models(for: id, source: { self.models(for: id) }, query: query, favoritesOnly: favoritesOnly)
     }
-    func saveModel(_ model: ModelRecord, providerID: UUID) {
+    func saveModel(_ model: ModelRecord, providerID: UUID, replacingID: String? = nil) {
         var catalog = catalogs.first(where: { $0.id == providerID }) ?? ModelCatalog(id: providerID, models: models(for: providerID))
-        if let index = catalog.models.firstIndex(where: { $0.id == model.id }) { catalog.models[index] = model }
-        else { catalog.models.append(model) }
+        if let oldID = replacingID, !oldID.isEmpty, oldID != model.id,
+           let oldIndex = catalog.models.firstIndex(where: { $0.id == oldID }) {
+            catalog.models.removeAll { $0.id == model.id }
+            let targetIndex = min(oldIndex, catalog.models.count)
+            if targetIndex < catalog.models.count && catalog.models[targetIndex].id == oldID {
+                catalog.models[targetIndex] = model
+            } else {
+                catalog.models.removeAll { $0.id == oldID }
+                catalog.models.insert(model, at: min(oldIndex, catalog.models.count))
+            }
+            if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == oldID {
+                providers[pIndex].modelID = model.id; providers[pIndex].displayName = model.name
+            }
+            for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == oldID {
+                conversations[i].options.modelID = model.id
+                dirtyConversationIDs.insert(conversations[i].id)
+            }
+        } else if let index = catalog.models.firstIndex(where: { $0.id == model.id }) {
+            catalog.models[index] = model
+        } else {
+            catalog.models.append(model)
+        }
         replaceCatalog(catalog)
     }
     func deleteModel(_ id: String, providerID: UUID) {
         guard var c = catalogs.first(where: { $0.id == providerID }), c.models.first(where: { $0.id == id })?.manual == true else { return }
-        c.models.removeAll { $0.id == id }; replaceCatalog(c)
-        for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == id { conversations[i].options.modelID = c.models.first?.id }
+        c.models.removeAll { $0.id == id }
+        if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == id {
+            providers[pIndex].modelID = c.models.first?.id ?? ""
+            providers[pIndex].displayName = c.models.first?.name ?? ""
+        }
+        replaceCatalog(c)
+        for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == id {
+            conversations[i].options.modelID = c.models.first?.id
+            dirtyConversationIDs.insert(conversations[i].id)
+        }
         resolveProvider(); persist(immediate: true)
     }
     private func replaceCatalog(_ value: ModelCatalog) {
@@ -318,27 +372,55 @@ final class AppStore: ObservableObject {
     func rename(_ id: UUID, title: String) {
         guard let i = conversations.firstIndex(where: { $0.id == id }) else { return }
         let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.isEmpty { conversations[i].title = String(value.prefix(100)); persist() }
+        if !value.isEmpty { conversations[i].title = String(value.prefix(100)); dirtyConversationIDs.insert(id); persist() }
     }
     func deleteConversation(_ id: UUID) {
         commitDraft()
-        if id == selectedID { stop() }
+        let wasSelected = (id == selectedID)
+        let removedAsset = conversations.first(where: { $0.id == id })?.character?.snapshot.originalPNGAssetID
+        if wasSelected { stop() }
         conversations.removeAll { $0.id == id }
-        if id == selectedID { selectedID = conversations.first?.id }
-        if conversations.isEmpty { newConversation() }
-        loadSelection(); persist(immediate: true)
+        deletedConversationIDs.insert(id); dirtyConversationIDs.remove(id)
+        deleteCharacterAssetIfUnreferenced(removedAsset)
+        if conversations.isEmpty {
+            newConversation()
+        } else if wasSelected {
+            selectedID = conversations.first?.id
+            loadSelection()
+        }
+        persist(immediate: true)
     }
     func clearCurrent() {
         stop()
-        mutate { $0.messages = []; $0.draft = ""; $0.draftImages = []; $0.summaries = []; $0.activeSummaryID = nil; $0.updatedAt = Date() }
+        mutate {
+            $0.messages = []; $0.draft = ""; $0.draftImages = []
+            $0.summaries = []; $0.activeSummaryID = nil; $0.updatedAt = Date()
+            if $0.character != nil { $0.character?.greetingMessageID = nil }
+        }
         composer.load(current); persist(immediate: true)
     }
-    func clearAll() { stop(); conversations = []; newConversation(); persist(immediate: true) }
+    func clearAll() {
+        stop()
+        let removedIDs = conversations.map(\.id)
+        let removedAssets = conversations.compactMap { $0.character?.snapshot.originalPNGAssetID }
+        conversations = []
+        deletedConversationIDs.formUnion(removedIDs)
+        dirtyConversationIDs.subtract(removedIDs)
+        for assetID in Set(removedAssets) { deleteCharacterAssetIfUnreferenced(assetID) }
+        newConversation()
+        persist(immediate: true)
+    }
     func addImage(_ image: Attachment) {
         guard draftImages.count < 4 else { notice = "每条消息最多添加 4 张图片"; return }
-        composer.images.append(image); dirtyRecords.insert(.conversations); persist()
+        composer.images.append(image); dirtyRecords.insert(.conversations)
+        if let id = selectedID { dirtyConversationIDs.insert(id) }
+        persist()
     }
-    func removeImage(_ id: UUID) { composer.images.removeAll { $0.id == id }; dirtyRecords.insert(.conversations); persist() }
+    func removeImage(_ id: UUID) {
+        composer.images.removeAll { $0.id == id }; dirtyRecords.insert(.conversations)
+        if let selectedID = selectedID { dirtyConversationIDs.insert(selectedID) }
+        persist()
+    }
     func send() {
         guard !isGenerating else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -484,10 +566,15 @@ final class AppStore: ObservableObject {
     }
     func stop() {
         guard isGenerating else { return }
-        run?.cancel(); compression?.cancel(); run = nil; compression = nil
-        generationID = nil; isGenerating = false; generationStatus = "已停止"
-        mutate { c in for i in c.messages.indices where c.messages[i].state == .generating { c.messages[i].state = .stopped } }
-        persist(immediate: true)
+        let activeRun = run; let activeCompression = compression
+        activeRun?.cancel(); activeCompression?.cancel()
+        if isGenerating {
+            run = nil; compression = nil; generationID = nil; isGenerating = false; generationStatus = "已停止"
+            mutate { c in for i in c.messages.indices where c.messages[i].state == .generating { c.messages[i].state = .stopped } }
+            persist(immediate: true)
+        } else {
+            run = nil; compression = nil; generationID = nil; generationStatus = "已停止"
+        }
     }
     /// Name, address and a Keychain credential are sufficient; a model is chosen after discovery.
     func saveProvider(_ input: Provider, newKey: String?, deleteKey: Bool = false) throws {
@@ -526,6 +613,7 @@ final class AppStore: ObservableObject {
         if !previous.isEmpty {
             for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == nil {
                 conversations[i].options.modelID = previous
+                dirtyConversationIDs.insert(conversations[i].id)
             }
         }
         providers[index].modelID = model.id; providers[index].displayName = model.name
@@ -539,27 +627,72 @@ final class AppStore: ObservableObject {
         guard let value = providers.first(where: { $0.id == id }), database != nil else { return }
         let next = providers.filter { $0.id != id }
         try KeychainStore.delete(value.apiKeyReference)
-        providers = next; modelIssues[id] = nil; refreshSearchCredential()
-        for i in conversations.indices where conversations[i].providerID == id {
-            conversations[i].providerID = next[0].id; conversations[i].options.modelID = nil
-            conversations[i].options.context.calibration = nil
+        providers = next; catalogs.removeAll { $0.id == id }; modelIssues[id] = nil
+        if settings.options.searchProviderID == id { settings.options.searchProviderID = nil }
+        refreshSearchCredential()
+        for i in conversations.indices {
+            var changed = false
+            if conversations[i].providerID == id {
+                conversations[i].providerID = next[0].id; conversations[i].options.modelID = nil
+                conversations[i].options.context.calibration = nil
+                changed = true
+            }
+            if conversations[i].options.context.summaryProviderID == id {
+                conversations[i].options.context.summaryProviderID = nil
+                conversations[i].options.context.summaryModelID = nil
+                changed = true
+            }
+            if changed { dirtyConversationIDs.insert(conversations[i].id) }
         }
         resolveProvider(); persist(immediate: true)
     }
     func importArchive(_ data: Data) throws {
+        let incoming = try Self.decodeAndValidateArchive(data)
+        try acceptImportedConversations(incoming)
+    }
+    func importArchive(from url: URL, completion: @escaping (Error?) -> Void = { _ in }) {
+        BoundedFileReader.read(url, maxBytes: 80 * 1024 * 1024, limitMessage: "导入文件不得超过 80 MiB") { [weak self] readResult in
+            switch readResult {
+            case .failure(let error):
+                self?.notice = error.localizedDescription; completion(error)
+            case .success(let data):
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let parsed = Result { try Self.decodeAndValidateArchive(data) }
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        do {
+                            try self.acceptImportedConversations(try parsed.get())
+                            completion(nil)
+                        } catch {
+                            self.notice = error.localizedDescription; completion(error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private static func decodeAndValidateArchive(_ data: Data) throws -> [Conversation] {
         let incoming = try ExportService.decode(data)
-        let snapshots = incoming.compactMap { $0.character?.snapshot }
-        guard hasRoleSnapshotCapacity(snapshots) else { throw CharacterImportError.limit("角色会话快照合计最多64 MiB") }
         for c in incoming {
             for image in c.messages.flatMap(\.images) + c.draftImages { try ImageService.validateImported(image) }
         }
+        return incoming
+    }
+    private func acceptImportedConversations(_ incoming: [Conversation]) throws {
+        let snapshots = incoming.compactMap { $0.character?.snapshot }
+        guard hasRoleSnapshotCapacity(snapshots) else { throw CharacterImportError.limit("角色会话快照合计最多64 MiB") }
         guard let p = providers.first else { return }
         for var c in incoming {
             // Import as copies, preserving local records and binding unknown providers locally.
             c.id = UUID()
-            if !providers.contains(where: { $0.id == c.providerID }) { c.providerID = p.id }
+            if !providers.contains(where: { $0.id == c.providerID }) {
+                c.providerID = p.id
+                c.options.modelID = nil
+                c.options.context.calibration = nil
+            }
             for j in c.messages.indices where c.messages[j].state == .generating { c.messages[j].state = .stopped }
             conversations.append(c)
+            dirtyConversationIDs.insert(c.id)
         }
         persist(immediate: true)
         notice = "已导入 \(incoming.count) 个会话。密钥和服务商不会从聊天文件导入。"
@@ -579,6 +712,9 @@ final class AppStore: ObservableObject {
         let keys = dirtyRecords
         guard !keys.isEmpty else { return }
         dirtyRecords.subtract(keys)
+        let dirtyConvIDs = keys.contains(.conversations) ? dirtyConversationIDs : []
+        let deletedConvIDs = keys.contains(.conversations) ? deletedConversationIDs : []
+        if keys.contains(.conversations) { dirtyConversationIDs = []; deletedConversationIDs = [] }
         let conversationSnapshot: [Conversation]? = keys.contains(.conversations) ? conversations : nil
         let providerSnapshot: [Provider]? = keys.contains(.providers) ? providers : nil
         let settingSnapshot: AppSettings? = keys.contains(.settings) ? settings : nil
@@ -589,7 +725,7 @@ final class AppStore: ObservableObject {
             do {
                 for key in RecordKey.allCases where keys.contains(key) {
                     switch key {
-                    case .conversations: try database.save(conversationSnapshot!, key: key.rawValue)
+                    case .conversations: try database.saveConversations(conversationSnapshot!, dirtyIDs: dirtyConvIDs, deletedIDs: deletedConvIDs)
                     case .providers: try database.save(providerSnapshot!, key: key.rawValue)
                     case .settings: try database.save(settingSnapshot!, key: key.rawValue)
                     case .catalogs: try database.save(catalogSnapshot!, key: key.rawValue)
@@ -601,6 +737,10 @@ final class AppStore: ObservableObject {
                 let retry = remaining
                 DispatchQueue.main.async {
                     self?.dirtyRecords.formUnion(retry)
+                    if retry.contains(.conversations) {
+                        self?.dirtyConversationIDs.formUnion(dirtyConvIDs)
+                        self?.deletedConversationIDs.formUnion(deletedConvIDs)
+                    }
                     self?.notice = "本地保存失败，请及时导出备份。"
                 }
             }

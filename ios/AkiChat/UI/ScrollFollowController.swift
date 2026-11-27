@@ -12,6 +12,7 @@ final class ScrollFollowController: NSObject, ObservableObject {
     }
     func attach(_ view: UIScrollView) {
         guard scroll !== view else { return }; detach(); scroll = view
+        view.keyboardDismissMode = .interactive
         view.panGestureRecognizer.addTarget(self, action: #selector(panChanged(_:)))
         observations = [view.observe(\.contentSize, options: [.new]) { [weak self] _, _ in self?.schedule() },
                         view.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.schedule() },
@@ -33,7 +34,10 @@ final class ScrollFollowController: NSObject, ObservableObject {
     }
     @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .began { pause() }
-        if gesture.state == .ended || gesture.state == .cancelled, let view = scroll { userScrolled(view); schedule() }
+        if gesture.state == .ended || gesture.state == .cancelled, let view = scroll {
+            // Positive y-velocity means finger swiped down to read older history upward; do not snap back.
+            if gesture.velocity(in: view).y <= 40 { userScrolled(view); schedule() }
+        }
     }
     func schedule() {
         guard following, pending == nil else { return }
