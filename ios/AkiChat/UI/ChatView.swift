@@ -51,32 +51,30 @@ struct ChatView: View {
                         .onTapGesture { closeDrawer() }
                         .zIndex(1)
                         .transition(.opacity)
-                    ZStack(alignment: .leading) {
-                        ConversationsView(onSelect: { closeDrawer() },
-                                          onSettings: { showDrawer = false; sheet = .settings },
-                                          onCharacters: { showDrawer = false; sheet = .characters })
-                            .environmentObject(store)
-                            .frame(width: min(350, geo.size.width * 0.86))
-                            .background(Theme.drawerBackground)
-                            .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
-                            .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
-                            .offset(x: min(0, drawerDrag))
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 24)
-                                    .updating($drawerDrag) { value, state, _ in
-                                        if value.translation.width < 0 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
-                                            state = value.translation.width
-                                        }
+                    ConversationsView(onSelect: { closeDrawer() },
+                                      onSettings: { showDrawer = false; sheet = .settings },
+                                      onCharacters: { showDrawer = false; sheet = .characters })
+                        .environmentObject(store)
+                        .frame(width: min(350, geo.size.width * 0.86))
+                        .background(Theme.drawerBackground)
+                        .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
+                        .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
+                        .offset(x: min(0, drawerDrag))
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 24)
+                                .updating($drawerDrag) { value, state, _ in
+                                    if value.translation.width < 0 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                                        state = value.translation.width
                                     }
-                                    .onEnded { value in
-                                        if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
-                                            closeDrawer()
-                                        }
+                                }
+                                .onEnded { value in
+                                    if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
+                                        closeDrawer()
                                     }
-                            )
-                    }
-                    .zIndex(2)
-                    .transition(.move(edge: .leading))
+                                }
+                        )
+                        .zIndex(2)
+                        .transition(.opacity)
                 }
             }
         }
