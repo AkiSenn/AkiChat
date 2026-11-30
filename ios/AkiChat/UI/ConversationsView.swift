@@ -34,10 +34,7 @@ struct ConversationsView: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     NoticeBanner()
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                        TextField("搜索标题或消息", text: $query)
-                    }.padding(.horizontal, 14).padding(.vertical, 11).background(Theme.inputFill).clipShape(Capsule())
+                    GeminiSearchBar(placeholder: "搜索标题或消息", text: $query, surface: Theme.inputFill)
                     if let onCharacters = onCharacters {
                         Button(action: onCharacters) {
                             HStack(spacing: 10) {

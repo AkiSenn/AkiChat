@@ -8,15 +8,18 @@ struct AdvancedConversationView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     NoticeBanner()
+                    GeminiSectionHeader(title: "上下文与压缩")
                     contextCard
                     summaryCard
+                    GeminiSectionHeader(title: "提示词与工具")
                     promptCard
                     toolsCard
+                    GeminiSectionHeader(title: "图片与高级协议")
                     imageCard
                     prefixCard
-                }.padding(18)
+                }.padding(16)
             }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("会话控制台").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle()).accessibilityIdentifier("conversation-settings")
@@ -74,8 +77,14 @@ struct AdvancedConversationView: View {
                     }
                 }
             }
-            Button("立即压缩旧历史") { store.compressNow() }.frame(minHeight: 44).disabled(store.isGenerating)
-            if store.isGenerating { Button("停止当前任务") { store.stop() }.frame(minHeight: 44) }
+            Button { store.compressNow() } label: {
+                GeminiPrimaryLabel(title: "立即压缩旧历史", symbol: "arrow.down.right.and.arrow.up.left")
+            }.buttonStyle(PlainButtonStyle()).disabled(store.isGenerating)
+            if store.isGenerating {
+                Button { store.stop() } label: {
+                    GeminiTonalLabel(title: "停止当前任务", symbol: "stop.fill", tint: .red)
+                }.buttonStyle(PlainButtonStyle())
+            }
             DisclosureGroup("当前摘要", isExpanded: $showSummary) {
                 NativeRichText(text: store.current?.activeSummary?.text ?? "尚无摘要", size: 13)
             }
@@ -102,7 +111,9 @@ struct AdvancedConversationView: View {
             if store.provider?.options.supportsSystem == false { Text("当前模型关闭了 System Prompt 能力，本次不会发送此字段。").font(.caption).foregroundColor(.orange) }
             TextEditor(text: option(\.systemPrompt)).frame(height: 100).roundedInputStyle()
             PresetSelection(selected: option(\.presetIDs), presets: store.settings.options.presets)
-            NavigationLink("管理提示词预设", destination: PromptLibraryView().environmentObject(store)).frame(minHeight: 44)
+            NavigationLink(destination: PromptLibraryView().environmentObject(store)) {
+                GeminiRowLabel(title: "管理提示词预设", symbol: "text.badge.star")
+            }.buttonStyle(PlainButtonStyle())
             DisclosureGroup("预览本次有效 System Prompt") { NativeRichText(text: store.effectivePrompt.isEmpty ? "未启用或为空" : store.effectivePrompt, size: 13) }
             Text("应用 → Provider → 模型 → 会话，后面的具体设置优先；每次请求重新组装。").font(.caption).foregroundColor(.secondary)
         }

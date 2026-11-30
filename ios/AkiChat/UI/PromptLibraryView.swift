@@ -34,14 +34,20 @@ struct PromptLibraryView: View {
                         }.font(.footnote)
                     }
                 }
-                Button("创建提示词预设") { sheet = .edit(PromptPreset(name: "新预设", text: "")) }.frame(minHeight: 44)
-                HStack {
-                    Button("导入 JSON") { importing = true }.frame(minHeight: 44)
+                Button { sheet = .edit(PromptPreset(name: "新预设", text: "")) } label: {
+                    GeminiPrimaryLabel(title: "创建提示词预设", symbol: "plus")
+                }.buttonStyle(PlainButtonStyle())
+                HStack(spacing: 10) {
+                    Button { importing = true } label: {
+                        GeminiTonalLabel(title: "导入 JSON", symbol: "square.and.arrow.down")
+                    }.buttonStyle(PlainButtonStyle())
                     Spacer()
-                    Button("导出 JSON") {
+                    Button {
                         do { sheet = .share(try ShareFile.make(data: JSONEncoder().encode(store.settings.options.presets), ext: "json")) }
                         catch { store.notice = error.localizedDescription }
-                    }.frame(minHeight: 44)
+                    } label: {
+                        GeminiTonalLabel(title: "导出 JSON", symbol: "square.and.arrow.up")
+                    }.buttonStyle(PlainButtonStyle())
                         .background(
                             Color.clear.fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                                 do {
@@ -54,8 +60,8 @@ struct PromptLibraryView: View {
                             }
                         )
                 }
-            }.padding(18)
-        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("提示词预设")
+            }.padding(16)
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("提示词预设").navigationBarTitleDisplayMode(.inline)
             .sheet(item: $sheet) { destination in
                 Group {
                     switch destination {

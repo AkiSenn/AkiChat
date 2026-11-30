@@ -7,37 +7,53 @@ struct ProvidersView: View {
     @State private var deleting: Provider?
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 NoticeBanner()
                 Button { editing = Provider.newCompatible } label: {
-                    Label("添加 API 服务商", systemImage: "plus.circle.fill").padding()
+                    GeminiPrimaryLabel(title: "添加 API 服务商", symbol: "plus")
                 }
+                .buttonStyle(PlainButtonStyle())
                 .accessibilityIdentifier("add-api-provider")
+                GeminiSectionHeader(title: "已配置服务商", trailing: "\(store.providers.count) 个")
                 ForEach(store.providers) { p in
-                    NavigationLink(destination: ModelsView(providerID: p.id).environmentObject(store)) {
-                        Label("\(p.name) 模型库", systemImage: "square.stack")
-                    }.frame(minHeight: 44)
-                    Button { editing = p } label: {
-                        Card {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(p.name).font(.headline)
-                                    Text(p.modelID.isEmpty ? "尚未选择默认模型" : "默认模型 · " + p.modelID).font(.caption).foregroundColor(.secondary)
-                                }
-                                Spacer(); Image(systemName: "chevron.right")
-                            }.foregroundColor(.primary)
-                        }
+                    let count = store.models(for: p.id).count
+                    Card {
+                        Button { editing = p } label: {
+                            GeminiRowLabel(
+                                title: p.name,
+                                subtitle: p.modelID.isEmpty ? "尚未选择默认模型 · 点击配置地址与密钥" : "默认模型 · " + p.modelID,
+                                symbol: "server.rack"
+                            )
+                        }.buttonStyle(PlainButtonStyle())
+                        GeminiDivider()
+                        NavigationLink(destination: ModelsView(providerID: p.id).environmentObject(store)) {
+                            GeminiRowLabel(
+                                title: "\(p.name) 模型库",
+                                subtitle: count > 0 ? "已缓存 \(count) 个模型，支持搜索、收藏与能力覆盖" : "刷新或手动添加模型",
+                                symbol: "square.stack",
+                                trailingText: count > 0 ? "\(count)" : nil
+                            )
+                        }.buttonStyle(PlainButtonStyle())
                     }.contextMenu { Button { deleting = p } label: { Label("删除服务商", systemImage: "trash") } }
                 }
-                Button("添加 OpenAI 预设") { var p = Provider.openAI; p.id = UUID(); p.apiKeyReference = UUID().uuidString; editing = p }
-                Button("添加 WorkBuddy2API Hub") {
-                    var p = Provider.workBuddy; p.id = UUID(); p.apiKeyReference = UUID().uuidString
-                    editing = p
+                GeminiSectionHeader(title: "快速添加预设")
+                Card {
+                    Button {
+                        var p = Provider.openAI; p.id = UUID(); p.apiKeyReference = UUID().uuidString; editing = p
+                    } label: {
+                        GeminiRowLabel(title: "添加 OpenAI 预设", subtitle: "https://api.openai.com · 官方兼容格式", symbol: "sparkles")
+                    }.buttonStyle(PlainButtonStyle())
+                    GeminiDivider()
+                    Button {
+                        var p = Provider.workBuddy; p.id = UUID(); p.apiKeyReference = UUID().uuidString; editing = p
+                    } label: {
+                        GeminiRowLabel(title: "添加 WorkBuddy2API Hub", subtitle: "支持网关模型发现、推理档位与局域网", symbol: "network")
+                    }.buttonStyle(PlainButtonStyle())
                 }
-                Text("每个服务商拥有独立模型目录；顶部面板可跨服务商切换。密钥仅保存到 Keychain。自定义 Header 只用于非敏感元数据。")
-                    .font(.caption).foregroundColor(.secondary)
-            }.padding(18)
-        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("API 服务商")
+                Text("每个服务商拥有独立模型目录；长按卡片可删除服务商。密钥仅保存到 Keychain。")
+                    .font(.caption).foregroundColor(.secondary).padding(.horizontal, 6)
+            }.padding(16)
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("API 服务商").navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editing) { ProviderEditor(provider: $0, onConfigured: onConfigured).environmentObject(store).applyAppAppearance(store.settings.appearance) }
             .alert(item: $deleting) { p in
                 Alert(title: Text("删除 \(p.name)？"), message: Text("对应密钥也会删除，相关会话将切换至另一个配置。"), primaryButton: .destructive(Text("删除")) {
@@ -110,8 +126,8 @@ struct ProviderEditor: View {
                         Text("密钥仅保存在设备 Keychain，不会显示、导出或写入日志。").font(.caption).foregroundColor(.secondary)
                     }
                     Button(action: save) {
-                        Text("保存并获取模型").fontWeight(.semibold).frame(maxWidth: .infinity).padding(14).foregroundColor(.white).background(Theme.accent).cornerRadius(14)
-                    }.disabled(testing).accessibilityIdentifier("save-discover-models")
+                        GeminiPrimaryLabel(title: "保存并获取模型", symbol: "checkmark")
+                    }.buttonStyle(PlainButtonStyle()).disabled(testing).accessibilityIdentifier("save-discover-models")
                     if !status.isEmpty { Text(status).font(.footnote).foregroundColor(.red).accessibilityIdentifier("provider-status") }
                     DisclosureGroup("高级兼容设置", isExpanded: $advanced) { advancedOptions }.padding(.vertical, 8)
                 }.padding(18)

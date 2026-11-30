@@ -68,11 +68,12 @@ struct CharactersView: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     NoticeBanner()
-                    Text("用熟悉的模型，遇见不同的角色。").font(.subheadline).foregroundColor(.secondary)
-                    TextField("搜索角色或标签", text: $query).padding(14).background(Theme.card).cornerRadius(14).accessibilityIdentifier("character-search")
-                    Button { pickerClosed = false; sheet = .file } label: { Label("导入角色 · PNG / JSON", systemImage: "square.and.arrow.down").frame(minHeight: 44) }.disabled(loading).accessibilityIdentifier("import-character")
+                    GeminiSearchBar(placeholder: "搜索角色或标签", text: $query, identifier: "character-search")
+                    Button { pickerClosed = false; sheet = .file } label: {
+                        GeminiPrimaryLabel(title: "导入角色 · PNG / JSON", symbol: "square.and.arrow.down")
+                    }.buttonStyle(PlainButtonStyle()).disabled(loading).accessibilityIdentifier("import-character")
                     if loading { ProgressView("正在本地解析…") }
                     if !error.isEmpty { Text(error).font(.footnote).foregroundColor(.red) }
                     if filtered.isEmpty { Text("还没有匹配的角色。请从“文件”选择原始酒馆角色卡，预览后确认保存。").foregroundColor(.secondary).padding(.vertical, 30) }
@@ -80,20 +81,22 @@ struct CharactersView: View {
                         NavigationLink(destination: CharacterDetail(card: card, onStarted: finish).environmentObject(store)) {
                             Card {
                                 HStack(spacing: 14) {
-                                    CharacterAvatar(identity: CharacterIdentity(card)).frame(width: 60, height: 60)
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(card.fields.name).font(.headline).foregroundColor(.primary)
-                                        Text(card.fields.tags.joined(separator: " · ")).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                                    CharacterAvatar(identity: CharacterIdentity(card)).frame(width: 56, height: 56)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(card.fields.name).font(.system(size: 16, weight: .semibold)).foregroundColor(.primary)
+                                        if !card.fields.tags.isEmpty {
+                                            Text(card.fields.tags.joined(separator: " · ")).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                                        }
                                         Text(card.spec == "chara_card_v3" ? "Character Card V3" : "Character Card V2").font(.caption2).foregroundColor(.secondary)
                                     }
-                                    Spacer(); Image(systemName: "chevron.right").foregroundColor(.secondary)
+                                    Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
                                 }
                             }
-                        }.accessibilityIdentifier("character-" + card.id.uuidString)
+                        }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("character-" + card.id.uuidString)
                         .contextMenu { Button("删除角色") { deleting = card } }
                     }
-                }.padding(18)
-            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("角色库")
+                }.padding(16)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("角色库").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle())
             .sheet(item: $sheet, onDismiss: { pickerClosed = true; showPending() }) { value in
@@ -225,10 +228,18 @@ struct CharacterDetail: View {
             Text("开始角色对话").font(.headline)
             providerPicker
             modelPicker
-            if let id = providerID { NavigationLink("管理该服务商模型", destination: ModelsView(providerID: id).environmentObject(store)) }
+            if let id = providerID {
+                GeminiDivider()
+                NavigationLink(destination: ModelsView(providerID: id).environmentObject(store)) {
+                    GeminiRowLabel(title: "管理该服务商模型", symbol: "square.stack")
+                }.buttonStyle(PlainButtonStyle())
+            }
+            GeminiDivider()
             greetingPicker
             Text(greetings.indices.contains(greeting) ? greetings[greeting] : "").font(.footnote).foregroundColor(.secondary)
-            Button("开始对话", action: start).frame(minHeight: 44).disabled(store.isGenerating || modelID.isEmpty).accessibilityIdentifier("start-character-chat")
+            Button(action: start) {
+                GeminiPrimaryLabel(title: "开始对话", symbol: "bubble.left.and.bubble.right.fill")
+            }.buttonStyle(PlainButtonStyle()).disabled(store.isGenerating || modelID.isEmpty).accessibilityIdentifier("start-character-chat")
             Text("开场白直接显示，不调用 API。角色与模型相互独立，不会修改全局提示词或其他会话。").font(.caption).foregroundColor(.secondary)
         }
     }

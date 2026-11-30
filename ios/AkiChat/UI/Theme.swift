@@ -209,14 +209,153 @@ struct IconButton: View {
 struct RoundedInputModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 13).padding(.vertical, 11)
             .background(Theme.inputFill)
-            .cornerRadius(10)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.hairline, lineWidth: 0.5))
+            .cornerRadius(14)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 0.6))
     }
 }
 extension View {
     func roundedInputStyle() -> some View { modifier(RoundedInputModifier()) }
+}
+
+/// Unified capsule search bar with clear button across drawer, models, and characters (iOS 14 safe).
+struct GeminiSearchBar: View {
+    let placeholder: String
+    @Binding var text: String
+    var identifier: String = ""
+    var surface: Color = Theme.card
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.secondary)
+            TextField(placeholder, text: $text)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .accessibilityIdentifier(identifier)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(.secondary.opacity(0.75))
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }.accessibilityLabel("清空搜索")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(surface)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.5))
+    }
+}
+
+/// Clean section heading above grouped Gemini tonal cards.
+struct GeminiSectionHeader: View {
+    let title: String
+    var trailing: String? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.secondary)
+            Spacer()
+            if let trailing = trailing {
+                Text(trailing).font(.caption2).foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 4)
+    }
+}
+
+/// Unified interactive row label with circular icon badge, subtitle, and optional chevron.
+struct GeminiRowLabel: View {
+    let title: String
+    var subtitle: String? = nil
+    let symbol: String
+    var tint: Color = Theme.accent
+    var destructive: Bool = false
+    var showChevron: Bool = true
+    var trailingText: String? = nil
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(destructive ? .red : tint)
+                .frame(width: 32, height: 32)
+                .background((destructive ? Color.red : tint).opacity(0.12))
+                .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(destructive ? .red : .primary)
+                    .lineLimit(1)
+                if let subtitle = subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 6)
+            if let trailingText = trailingText, !trailingText.isEmpty {
+                Text(trailingText).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            if showChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.65))
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Primary Gemini gradient CTA button label.
+struct GeminiPrimaryLabel: View {
+    let title: String
+    var symbol: String? = nil
+    var body: some View {
+        HStack(spacing: 8) {
+            if let symbol = symbol {
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+            }
+            Text(title).font(.system(size: 15, weight: .semibold))
+        }
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 13)
+        .background(Theme.geminiGradient)
+        .clipShape(Capsule())
+    }
+}
+
+/// Secondary Gemini tonal pill button label.
+struct GeminiTonalLabel: View {
+    let title: String
+    var symbol: String? = nil
+    var tint: Color = Theme.accent
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol = symbol {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+            }
+            Text(title).font(.system(size: 14, weight: .medium))
+        }
+        .foregroundColor(tint)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.elevated)
+        .clipShape(Capsule())
+    }
+}
+
+struct GeminiDivider: View {
+    var body: some View {
+        Rectangle().fill(Theme.hairline).frame(height: 0.75)
+    }
 }
 
 struct NoticeBanner: View {
@@ -224,10 +363,13 @@ struct NoticeBanner: View {
     var body: some View {
         if let notice = store.notice {
             HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle.fill").foregroundColor(Theme.accent).padding(.top, 1)
                 Text(notice).font(.footnote).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button { store.notice = nil } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("关闭提示")
-            }.padding(14).background(Theme.accent.opacity(0.1)).cornerRadius(14)
+                Button { store.notice = nil } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                }.accessibilityLabel("关闭提示")
+            }.padding(14).background(Theme.selectedPill.opacity(0.65)).cornerRadius(16)
         }
     }
 }

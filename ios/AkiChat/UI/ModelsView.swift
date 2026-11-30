@@ -23,24 +23,28 @@ struct ModelsView: View {
                 }
                 if store.refreshingModels.contains(providerID) { ProgressView("正在获取模型…") }
                 if !selectionError.isEmpty { Text(selectionError).foregroundColor(.red) }
-                TextField("搜索模型名称或 ID", text: $query).padding(14).background(Theme.card).cornerRadius(14)
-                HStack {
-                    Button(store.refreshingModels.contains(providerID) ? "取消刷新" : "重新获取模型") {
+                GeminiSearchBar(placeholder: "搜索模型名称或 ID", text: $query)
+                HStack(spacing: 10) {
+                    Button {
                         if store.refreshingModels.contains(providerID) { store.cancelModelRefresh(providerID) } else { store.refreshModels(providerID) }
-                    }.frame(minHeight: 44)
+                    } label: {
+                        GeminiTonalLabel(title: store.refreshingModels.contains(providerID) ? "取消刷新" : "重新获取模型", symbol: "arrow.clockwise")
+                    }.buttonStyle(PlainButtonStyle())
                     Spacer()
-                    Button { var m = ModelRecord(id: "", name: ""); m.manual = true; editing = m } label: { Label("手动添加", systemImage: "plus") }.frame(minHeight: 44)
+                    Button { var m = ModelRecord(id: "", name: ""); m.manual = true; editing = m } label: {
+                        GeminiTonalLabel(title: "手动添加", symbol: "plus")
+                    }.buttonStyle(PlainButtonStyle())
                 }
                 if let date = store.catalogs.first(where: { $0.id == providerID })?.syncedAt {
-                    HStack { Text("上次同步"); Text(date, style: .date); Text(date, style: .time) }.font(.caption).foregroundColor(.secondary)
-                } else { Text("尚未同步；接口不可用时仍可使用本地模型。").font(.caption).foregroundColor(.secondary) }
+                    HStack { Text("上次同步"); Text(date, style: .date); Text(date, style: .time) }.font(.caption).foregroundColor(.secondary).padding(.horizontal, 4)
+                } else { Text("尚未同步；接口不可用时仍可使用本地模型。").font(.caption).foregroundColor(.secondary).padding(.horizontal, 4) }
                 if let issue = store.modelIssues[providerID] { Text(issue.message).font(.footnote).foregroundColor(issue.kind == .unsupported ? .secondary : .red).accessibilityIdentifier("model-discovery-issue") }
                 if sorted.isEmpty && !store.refreshingModels.contains(providerID) {
                     Text("暂无模型。可以重新获取，或点击“手动添加”填写服务商提供的模型 ID；手动模型与自动获取的模型可以共存。").font(.footnote).foregroundColor(.secondary)
                 }
                 ForEach(sorted) { model in
                     Card {
-                        HStack(alignment: .top) {
+                        HStack(alignment: .center, spacing: 8) {
                             Button {
                                 if selecting {
                                     do {
@@ -50,15 +54,17 @@ struct ModelsView: View {
                                     } catch { selectionError = error.localizedDescription }
                                 } else { editing = model }
                             } label: {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(model.name == ProviderNaming.legacyFlashName ? model.id : model.name).font(.headline).foregroundColor(.primary)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(model.name == ProviderNaming.legacyFlashName ? model.id : model.name).font(.system(size: 15, weight: .semibold)).foregroundColor(.primary)
                                     Text(model.id).font(.caption).foregroundColor(.secondary)
                                     Text((model.contextWindowOverride ?? model.contextWindow).map { "上下文 \($0) tokens" } ?? "上下文容量未声明，可手动覆盖")
                                         .font(.caption2).foregroundColor(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.disabled(store.isGenerating && selecting).accessibilityIdentifier("setup-model-" + model.id)
+                            }.buttonStyle(PlainButtonStyle()).disabled(store.isGenerating && selecting).accessibilityIdentifier("setup-model-" + model.id)
                             Button { var m = model; m.favorite.toggle(); store.saveModel(m, providerID: providerID) } label: {
-                                Image(systemName: model.favorite ? "star.fill" : "star").frame(width: 44, height: 44)
+                                Image(systemName: model.favorite ? "star.fill" : "star")
+                                    .foregroundColor(model.favorite ? .yellow : .secondary)
+                                    .frame(width: 44, height: 44)
                             }.accessibilityLabel(model.favorite ? "取消收藏" : "收藏模型")
                         }
                     }.contextMenu {
@@ -66,9 +72,9 @@ struct ModelsView: View {
                         if model.manual { Button("删除自定义模型") { deleting = model } }
                     }
                 }
-                Text("未知能力保持未声明，不推断图片、思考或工具支持。长按模型可覆盖能力、排序与提示词。").font(.caption).foregroundColor(.secondary)
-            }.padding(18)
-        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle(title)
+                Text("未知能力保持未声明，不推断图片、思考或工具支持。长按模型可覆盖能力、排序与提示词。").font(.caption).foregroundColor(.secondary).padding(.horizontal, 4)
+            }.padding(16)
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editing) { ModelEditor(model: $0, providerID: providerID).environmentObject(store).applyAppAppearance(store.settings.appearance) }
             .alert(item: $deleting) { model in
                 Alert(title: Text("删除自定义模型？"), message: Text(model.id), primaryButton: .destructive(Text("删除")) { store.deleteModel(model.id, providerID: providerID) }, secondaryButton: .cancel(Text("取消")))

@@ -17,36 +17,41 @@ struct ModelSelectionPanel: View {
     var body: some View {
         NavigationView {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     NoticeBanner()
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-                        TextField("搜索模型或服务商", text: $query).accessibilityIdentifier("model-search")
-                    }.padding(.horizontal, 12).padding(.vertical, 11).background(Theme.card).cornerRadius(14)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 0.5))
-                    Toggle("只看收藏", isOn: $favoritesOnly).font(.subheadline)
-                    NavigationLink(destination: ProvidersView(onConfigured: dismiss).environmentObject(store)) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "slider.horizontal.3").foregroundColor(Theme.accent)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("服务商与 API Key 管理").font(.subheadline).fontWeight(.medium).foregroundColor(.primary)
-                                Text("\(store.providers.count) 个服务商 · Keychain 密钥").font(.caption2).foregroundColor(.secondary)
+                    GeminiSearchBar(placeholder: "搜索模型或服务商", text: $query, identifier: "model-search")
+                    HStack(spacing: 10) {
+                        Button { favoritesOnly.toggle() } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: favoritesOnly ? "star.fill" : "star").font(.system(size: 12))
+                                Text("只看收藏").font(.system(size: 13, weight: .medium))
                             }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 12)
-                        .background(Theme.card).cornerRadius(14)
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 0.5))
-                    }.buttonStyle(PlainButtonStyle())
+                            .foregroundColor(favoritesOnly ? Theme.accent : .secondary)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(favoritesOnly ? Theme.selectedPill : Theme.card)
+                            .clipShape(Capsule())
+                        }.buttonStyle(PlainButtonStyle())
+                        Spacer()
+                        NavigationLink(destination: ProvidersView(onConfigured: dismiss).environmentObject(store)) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "slider.horizontal.3").font(.system(size: 12))
+                                Text("管理服务商（\(store.providers.count)）").font(.system(size: 13, weight: .medium))
+                                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
+                            }
+                            .foregroundColor(.primary)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Theme.card)
+                            .clipShape(Capsule())
+                        }.buttonStyle(PlainButtonStyle())
+                    }
                     if store.isGenerating { Text("请先停止生成，再切换模型。").font(.caption).foregroundColor(.orange) }
                     if matchingProviders.isEmpty && favoritesOnly {
-                        Text("还没有收藏的模型；关闭“只看收藏”后可点星标收藏常用模型。").font(.footnote).foregroundColor(.secondary)
+                        Text("还没有收藏的模型；关闭“只看收藏”后可点星标收藏常用模型。").font(.footnote).foregroundColor(.secondary).padding(.horizontal, 6)
                     }
                     ForEach(matchingProviders) { provider in
                         ProviderModelSection(provider: provider, query: query, favoritesOnly: favoritesOnly, dismiss: dismiss)
                     }
-                }.padding(18)
+                }.padding(16)
             }.background(Theme.background.edgesIgnoringSafeArea(.all))
                 .navigationTitle("选择模型").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("完成", action: dismiss))
@@ -126,8 +131,8 @@ private struct ProviderModelSection: View {
                     .frame(width: 44, height: 44)
             }.accessibilityLabel(model.favorite ? "取消收藏" : "收藏模型")
         }
-        .background(Theme.card).cornerRadius(14)
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: selected ? 1.2 : 0.5))
+        .background(selected ? Theme.selectedPill.opacity(0.65) : Theme.card).cornerRadius(18)
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(selected ? Theme.accent.opacity(0.45) : Color.clear, lineWidth: 1))
     }
     private func badge(symbol: String, text: String) -> some View {
         HStack(spacing: 2) {

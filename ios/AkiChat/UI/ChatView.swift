@@ -146,9 +146,9 @@ struct ChatView: View {
                 Button {
                     store.editAndResend(message.id, text: editedText); sheet = nil
                 } label: {
-                    Text("编辑并重新发送").fontWeight(.semibold).frame(maxWidth: .infinity).padding(14)
-                        .foregroundColor(.white).background(Theme.accent).cornerRadius(14)
-                }.disabled(editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.images.isEmpty)
+                    GeminiPrimaryLabel(title: "编辑并重新发送", symbol: "arrow.up")
+                }.buttonStyle(PlainButtonStyle())
+                    .disabled(editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.images.isEmpty)
             }.padding().background(Theme.background.edgesIgnoringSafeArea(.all))
                 .navigationTitle("编辑消息").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("取消") { sheet = nil })
