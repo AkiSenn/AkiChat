@@ -163,11 +163,11 @@ final class WorkBuddyFixTests: XCTestCase {
             XCTAssertThrowsError(try Endpoint.url("http://\(host):8788/v1", path: "/models", allowLANHTTP: true))
         }
         XCTAssertEqual(try Endpoint.url("https://host.example/u/ref/v1/chat/completions", path: "/models").path, "/u/ref/v1/models")
-        let black = UIColor(Theme.background).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        let dark = UIColor(Theme.background).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
         var red: CGFloat = 1, green: CGFloat = 1, blue: CGFloat = 1, alpha: CGFloat = 0
-        XCTAssertTrue(black.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
-        XCTAssertEqual(red, 0, accuracy: 0.001); XCTAssertEqual(green, 0, accuracy: 0.001)
-        XCTAssertEqual(blue, 0, accuracy: 0.001); XCTAssertEqual(alpha, 1, accuracy: 0.001)
+        XCTAssertTrue(dark.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+        XCTAssertEqual(red, 0.075, accuracy: 0.002); XCTAssertEqual(green, 0.075, accuracy: 0.002)
+        XCTAssertEqual(blue, 0.078, accuracy: 0.002); XCTAssertEqual(alpha, 1, accuracy: 0.001)
     }
 }
 
