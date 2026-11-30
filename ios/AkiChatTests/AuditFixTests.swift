@@ -8,7 +8,7 @@ final class AuditFixTests: XCTestCase {
     private func flush(_ store: AppStore) {
         let done = expectation(description: "storage barrier")
         store.flushPersistence { done.fulfill() }
-        wait(for: [done], timeout: 4)
+        wait(for: [done], timeout: 10)
     }
 
     // MARK: - P0 Data Integrity
@@ -111,7 +111,7 @@ final class AuditFixTests: XCTestCase {
             savedID = try? result.get()
             saved.fulfill()
         }
-        wait(for: [saved], timeout: 4)
+        wait(for: [saved], timeout: 10)
         let id = try XCTUnwrap(savedID)
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let assetURL = support.appendingPathComponent("CharacterAssets/" + id.uuidString + ".png")

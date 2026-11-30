@@ -202,7 +202,7 @@ final class AppStore: ObservableObject {
     func saveCharacter(_ imported: CharacterImport, completion: @escaping (Result<UUID, Error>) -> Void) {
         guard database != nil else { completion(.failure(AppError.storage("数据库不可用，未保存角色"))); return }
         guard hasCharacterCapacity(imported.record) else { completion(.failure(CharacterImportError.limit("角色库最多128张、设定与缩略图合计32 MiB"))); return }
-        disk.async { [weak self] in
+        disk.async(qos: .userInitiated) { [weak self] in
             let result: Result<CharacterRecord, Error> = Result {
                 try CharacterCardParser.validate(imported.record)
                 var value: CharacterRecord = imported.record
@@ -702,14 +702,14 @@ final class AppStore: ObservableObject {
     }
     private func persist(immediate: Bool = false) {
         saveWork?.cancel()
-        if immediate { saveNow() }
+        if immediate { saveNow(urgent: true) }
         else {
-            let work = DispatchWorkItem { [weak self] in self?.saveNow() }
+            let work = DispatchWorkItem { [weak self] in self?.saveNow(urgent: false) }
             saveWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
         }
     }
-    private func saveNow() {
+    private func saveNow(urgent: Bool = false) {
         guard let database = database else { return }
         commitDraft()
         let keys = dirtyRecords
@@ -723,7 +723,7 @@ final class AppStore: ObservableObject {
         let settingSnapshot: AppSettings? = keys.contains(.settings) ? settings : nil
         let characterSnapshot: [CharacterRecord]? = keys.contains(.characters) ? characters : nil
         let catalogSnapshot: [ModelCatalog]? = keys.contains(.catalogs) ? catalogs : nil
-        disk.async { [weak self] in
+        disk.async(qos: urgent ? .userInitiated : .utility) { [weak self] in
             var remaining = keys
             do {
                 for key in RecordKey.allCases where keys.contains(key) {
@@ -752,6 +752,6 @@ final class AppStore: ObservableObject {
     /// Flush the current buffer and wait behind all already-enqueued serial writes.
     func flushPersistence(completion: @escaping () -> Void = {}) {
         persist(immediate: true)
-        disk.async { DispatchQueue.main.async(execute: completion) }
+        disk.async(qos: .userInitiated) { DispatchQueue.main.async(execute: completion) }
     }
 }
