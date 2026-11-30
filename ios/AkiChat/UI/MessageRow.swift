@@ -44,10 +44,9 @@ struct MessageRow: View, Equatable {
                         }
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, 16).padding(.vertical, 11)
                 .background(Theme.userBubble)
-                .cornerRadius(18)
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.hairline, lineWidth: 0.5))
+                .cornerRadius(22)
                 if !isActive {
                     HStack(spacing: 12) {
                         copyButton
@@ -62,40 +61,47 @@ struct MessageRow: View, Equatable {
         }
     }
     private var assistantLayout: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
                 if let identity = character { CharacterAvatar(identity: identity).frame(width: 26, height: 26) }
-                else { Image(systemName: "sparkles").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.accent) }
-                Text(character?.name ?? "AKI").font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundColor(.secondary)
+                else { GeminiSparkleView(size: 19, animated: isActive) }
+                Text(character?.name ?? "AkiChat").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundColor(.primary.opacity(0.85))
                 if message.id == greetingID {
                     Text("开场白 · 本地").font(.caption2).foregroundColor(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Theme.card).cornerRadius(6)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Theme.card).clipShape(Capsule())
                 }
                 Spacer()
-                if isActive { ProgressView().scaleEffect(0.7) }
             }
             if !message.reasoning.isEmpty || (isActive && message.content.isEmpty && thinkingExpected) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Button { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } } label: {
-                        HStack {
-                            Image(systemName: "sparkles").foregroundColor(Theme.accent)
-                            Text(isActive && message.content.isEmpty ? "正在思考…" : "思考内容")
+                        HStack(spacing: 8) {
+                            GeminiSparkleView(size: 13, animated: isActive && message.content.isEmpty)
+                            Text(isActive && message.content.isEmpty ? "正在思考…" : (expanded ? "隐藏思考过程" : "显示思考过程"))
+                                .font(.system(size: 13, weight: .medium))
                             Spacer()
-                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        }.font(.system(size: 12, weight: .medium)).foregroundColor(.secondary)
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold))
+                        }.foregroundColor(.primary.opacity(0.75))
                     }
                     if expanded && !message.reasoning.isEmpty {
-                        ThrottledReasoningText(text: message.reasoning, size: max(12, fontSize - 2), active: isActive)
+                        HStack(alignment: .top, spacing: 10) {
+                            RoundedRectangle(cornerRadius: 2).fill(Theme.geminiGradient).frame(width: 2.5)
+                            ThrottledReasoningText(text: message.reasoning, size: max(12, fontSize - 2), color: .secondaryLabel, active: isActive)
+                        }
                     }
                 }
-                .padding(11).background(Theme.accent.opacity(0.08)).cornerRadius(12)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.16), lineWidth: 0.5))
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(Theme.card)
+                .cornerRadius(16)
             } else if isActive && message.content.isEmpty {
-                Text("正在生成…").font(.system(size: 12, weight: .medium)).foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.7)
+                    Text("正在生成…").font(.system(size: 13, weight: .medium)).foregroundColor(.secondary)
+                }
             }
             ForEach(message.images) { attachment in
-                AttachmentThumbnail(attachment: attachment).frame(maxHeight: 220).cornerRadius(12)
+                AttachmentThumbnail(attachment: attachment).frame(maxHeight: 220).cornerRadius(16)
             }
             if !message.content.isEmpty {
                 MarkdownView(source: message.content, size: fontSize, cacheResult: !isActive, streaming: isActive)
@@ -109,16 +115,38 @@ struct MessageRow: View, Equatable {
                         }.padding(.vertical, 6)
                     }
                 } label: { Text("工具记录 \(records.count) · 搜索 \(records.filter { $0.call.function.name == "web_search" }.count) 次（可能产生费用）").font(.caption) }
+                    .padding(12).background(Theme.card).cornerRadius(16)
             }
             if let sources = message.sources, !sources.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("来源").font(.caption).foregroundColor(.secondary)
-                    ForEach(Array(sources.enumerated()), id: \.element.id) { item in
-                        if let url = ToolPolicy.publicURL(item.element.url) {
-                            Link("[\(item.offset + 1)] " + item.element.title, destination: url).font(.footnote).frame(minHeight: 36, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("参考来源", systemImage: "globe").font(.caption).foregroundColor(.secondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(sources.enumerated()), id: \.element.id) { item in
+                                if let url = ToolPolicy.publicURL(item.element.url) {
+                                    Link(destination: url) {
+                                        HStack(spacing: 6) {
+                                            Text("\(item.offset + 1)")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundColor(Theme.accent)
+                                                .frame(width: 18, height: 18)
+                                                .background(Theme.selectedPill)
+                                                .clipShape(Circle())
+                                            Text(item.element.title)
+                                                .font(.caption)
+                                                .foregroundColor(.primary)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 10).padding(.vertical, 8)
+                                        .frame(maxWidth: 210, alignment: .leading)
+                                        .background(Theme.card)
+                                        .clipShape(Capsule())
+                                    }
+                                }
+                            }
                         }
                     }
-                }.padding(10).background(Theme.card).cornerRadius(10)
+                }
             }
             if let error = message.error { Text(error).font(.caption).foregroundColor(.red) }
             if message.state == .stopped { Text("已停止 · 内容已保留").font(.caption).foregroundColor(.secondary) }
@@ -154,11 +182,12 @@ struct MessageRow: View, Equatable {
 private struct ThrottledReasoningText: View {
     let text: String
     let size: Double
+    var color: UIColor = .secondaryLabel
     let active: Bool
     @State private var displayed = ""
     @State private var lastUpdate = Date.distantPast
     var body: some View {
-        NativeRichText(text: displayed, size: size, color: .secondaryLabel)
+        NativeRichText(text: displayed, size: size, color: color)
             .onAppear { displayed = text; lastUpdate = Date() }
             .onChange(of: text) { next in
                 if !active || Date().timeIntervalSince(lastUpdate) >= 0.30 {

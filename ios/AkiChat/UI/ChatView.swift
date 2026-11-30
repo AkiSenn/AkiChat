@@ -30,7 +30,6 @@ struct ChatView: View {
             ZStack(alignment: .leading) {
                 VStack(spacing: 0) {
                     header
-                    Divider().opacity(0.3)
                     ZStack(alignment: .leading) {
                         messageList
                         if !showDrawer {
@@ -156,7 +155,7 @@ struct ChatView: View {
         }.navigationViewStyle(StackNavigationViewStyle())
     }
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             IconButton(symbol: "line.horizontal.3", label: "会话抽屉") {
                 openDrawer()
             }
@@ -164,21 +163,29 @@ struct ChatView: View {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 sheet = .models
             } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(store.current?.character?.snapshot.fields.name ?? store.providerName).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    HStack(spacing: 4) {
-                        Circle().fill(store.isGenerating ? Color.orange : Theme.accent).frame(width: 5, height: 5)
-                        Text((store.current?.character == nil ? "" : store.providerName + " · ") + store.selectedModelLabel).font(.caption2).foregroundColor(.secondary).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 9)).foregroundColor(.secondary)
+                HStack(spacing: 8) {
+                    GeminiSparkleView(size: 16, animated: store.isGenerating)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.current?.character?.snapshot.fields.name ?? store.providerName)
+                            .font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                        HStack(spacing: 3) {
+                            Text((store.current?.character == nil ? "" : store.providerName + " · ") + store.selectedModelLabel)
+                                .font(.system(size: 11, weight: .medium)).foregroundColor(.secondary).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(.secondary)
+                        }
                     }
-                }.foregroundColor(.primary)
+                }
+                .foregroundColor(.primary)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Theme.card)
+                .clipShape(Capsule())
             }.accessibilityIdentifier("model-selector")
             Spacer(minLength: 0)
             if let card = store.current?.character?.snapshot {
                 IconButton(symbol: "person.text.rectangle", label: "角色设定") { openPanel(.roleInfo(card)) }
             }
             IconButton(symbol: "square.and.pencil", label: "新建对话") { store.newConversation() }
-        }.padding(.horizontal, 14).padding(.vertical, 10).background(Theme.background)
+        }.padding(.horizontal, 14).padding(.vertical, 8).background(Theme.background)
     }
     private var messageList: some View {
         ChatTimelineView(presentation: store.chat, fontSize: store.settings.fontSize,
@@ -190,57 +197,100 @@ struct ChatView: View {
                          isGenerating: store.isGenerating)
     }
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Spacer().frame(height: 44)
-            Image(systemName: "sparkles").font(.system(size: 34)).foregroundColor(Theme.accent)
-            Text("让想法，\n慢慢展开。").font(.system(.largeTitle, design: .rounded)).bold()
-            Text("写作、探索、理解。\n从一个问题开始，留下有价值的对话。")
-                .foregroundColor(.secondary).font(.system(size: 15)).lineSpacing(5)
-            if store.hasConfiguredCredential {
-                VStack(alignment: .leading, spacing: 10) {
-                    quickPromptChip("帮我梳理一个复杂问题的思路", icon: "list.bullet.indent")
-                    quickPromptChip("润色一段中文表达，保留原意", icon: "wand.and.stars")
-                    quickPromptChip("逐行解释一段代码并找出潜在问题", icon: "chevron.left.slash.chevron.right")
-                }
-                HStack(spacing: 12) {
-                    Button { openPanel(.characters) } label: {
-                        Label("角色库", systemImage: "person.crop.square")
-                            .font(.subheadline).padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(Theme.card).cornerRadius(12)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.5))
-                    }
-                    Button { openPanel(.providers) } label: {
-                        Label("管理 API", systemImage: "slider.horizontal.3")
-                            .font(.subheadline).foregroundColor(.secondary)
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(Theme.card).cornerRadius(12)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.5))
-                    }.accessibilityIdentifier("configure-api")
-                }
-            } else {
+        VStack(alignment: .leading, spacing: 20) {
+            Spacer().frame(height: 36)
+            ZStack {
+                Circle()
+                    .fill(Theme.geminiGradient)
+                    .opacity(0.13)
+                    .frame(width: 64, height: 64)
+                    .blur(radius: 14)
+                GeminiSparkleView(size: 38)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("你好，\n今天想探索什么？")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .lineSpacing(3)
+                    .foregroundColor(.clear)
+                    .overlay(
+                        Theme.geminiGradient
+                            .mask(
+                                Text("你好，\n今天想探索什么？")
+                                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                                    .lineSpacing(3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            )
+                    )
+                Text("写作、推理、代码与角色对话，从一句话开始。")
+                    .foregroundColor(.secondary).font(.system(size: 15)).lineSpacing(4)
+            }
+            if !store.hasConfiguredCredential {
                 Button { openPanel(.providers) } label: {
-                    HStack(spacing: 10) {
-                        Label("配置你的 API", systemImage: "slider.horizontal.3").font(.headline)
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle().fill(Theme.geminiGradient).frame(width: 34, height: 34)
+                            Image(systemName: "slider.horizontal.3").font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("配置你的 API").font(.system(size: 16, weight: .semibold)).foregroundColor(.primary)
+                            Text("连接 DeepSeek、OpenAI 或自定义兼容接口").font(.caption).foregroundColor(.secondary)
+                        }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
                     }
-                    .padding(16).background(Theme.card).cornerRadius(16)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.hairline, lineWidth: 0.75))
-                }.accessibilityIdentifier("configure-api")
+                    .padding(14).background(Theme.card).cornerRadius(22)
+                }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("configure-api")
             }
-            Text("密钥保存在设备 Keychain，聊天记录保存在本机。").font(.caption).foregroundColor(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    geminiSuggestionCard("梳理思路", subtitle: "帮我拆解一个复杂问题", icon: "list.bullet.indent") {
+                        store.setDraft("帮我梳理一个复杂问题的思路")
+                    }
+                    geminiSuggestionCard("润色表达", subtitle: "保留原意，更自然流畅", icon: "wand.and.stars") {
+                        store.setDraft("润色一段中文表达，保留原意")
+                    }
+                    geminiSuggestionCard("代码审查", subtitle: "逐行解释并排查潜在问题", icon: "chevron.left.slash.chevron.right") {
+                        store.setDraft("逐行解释一段代码并找出潜在问题")
+                    }
+                }.padding(.horizontal, 16).padding(.vertical, 2)
+            }.padding(.horizontal, -16)
+            if store.hasConfiguredCredential {
+                HStack(spacing: 10) {
+                    Button { openPanel(.characters) } label: {
+                        Label("角色库", systemImage: "person.crop.square")
+                            .font(.system(size: 13, weight: .medium)).foregroundColor(.primary)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Theme.card).clipShape(Capsule())
+                    }
+                    Button { openPanel(.providers) } label: {
+                        Label("管理 API", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 13, weight: .medium)).foregroundColor(.secondary)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Theme.card).clipShape(Capsule())
+                    }.accessibilityIdentifier("configure-api")
+                }
+            }
+            Text("密钥保存在设备 Keychain，聊天记录保存在本机。").font(.caption).foregroundColor(.secondary.opacity(0.85))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func quickPromptChip(_ text: String, icon: String) -> some View {
-        Button { store.setDraft(text) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13)).foregroundColor(Theme.accent)
-                Text(text).font(.subheadline).foregroundColor(.primary).lineLimit(1)
-                Spacer(minLength: 0)
+    private func geminiSuggestionCard(_ title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.background)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 14, weight: .semibold)).foregroundColor(.primary)
+                    Text(subtitle).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                }
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(Theme.card).cornerRadius(13)
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.hairline, lineWidth: 0.5))
+            .padding(14)
+            .frame(width: 156, alignment: .leading)
+            .background(Theme.card)
+            .cornerRadius(20)
         }.buttonStyle(PlainButtonStyle())
     }
     private var modelPicker: some View {

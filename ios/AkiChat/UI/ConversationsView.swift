@@ -32,38 +32,50 @@ struct ConversationsView: View {
         let rows = filtered
         return NavigationView {
             ScrollView {
-                LazyVStack(spacing: 14) {
+                LazyVStack(spacing: 10) {
                     NoticeBanner()
-                    HStack {
+                    HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                         TextField("搜索标题或消息", text: $query)
-                    }.padding(14).background(Theme.card).cornerRadius(14)
+                    }.padding(.horizontal, 14).padding(.vertical, 11).background(Theme.inputFill).clipShape(Capsule())
                     if let onCharacters = onCharacters {
                         Button(action: onCharacters) {
-                            HStack {
-                                Label("角色库", systemImage: "person.crop.square")
+                            HStack(spacing: 10) {
+                                GeminiSparkleView(size: 16)
+                                Text("角色库").font(.system(size: 15, weight: .medium)).foregroundColor(.primary)
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.caption)
+                                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
                             }
-                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Theme.card).cornerRadius(14).contentShape(Rectangle())
-                        }.buttonStyle(PlainButtonStyle()).foregroundColor(Theme.accent)
+                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+                            .background(Theme.inputFill).cornerRadius(16).contentShape(Rectangle())
+                        }.buttonStyle(PlainButtonStyle())
                             .accessibilityIdentifier("character-library")
                     }
+                    HStack {
+                        Text("最近对话").font(.caption).fontWeight(.semibold).foregroundColor(.secondary)
+                        Spacer()
+                    }.padding(.top, 6).padding(.horizontal, 4)
                     ForEach(rows) { c in
+                        let selected = c.id == store.selectedID
                         Button { store.selectConversation(c.id); close() } label: {
-                            Card {
-                                HStack(alignment: .top) {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text(c.title).font(.headline).foregroundColor(.primary).lineLimit(1)
-                                        Text(previewText(for: c)).font(.subheadline).foregroundColor(.secondary).lineLimit(2)
-                                        Text(c.updatedAt, style: .date).font(.caption2).foregroundColor(.secondary)
-                                    }
-                                    Spacer()
-                                    if c.id == store.selectedID { Image(systemName: "circle.fill").font(.system(size: 7)).foregroundColor(Theme.accent) }
+                            HStack(alignment: .center, spacing: 10) {
+                                Image(systemName: selected ? "bubble.left.fill" : "bubble.left")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(selected ? Theme.accent : .secondary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(c.title).font(.system(size: 15, weight: selected ? .semibold : .regular))
+                                        .foregroundColor(.primary).lineLimit(1)
+                                    Text(previewText(for: c)).font(.caption).foregroundColor(.secondary).lineLimit(1)
                                 }
+                                Spacer(minLength: 4)
+                                Text(c.updatedAt, style: .date).font(.caption2).foregroundColor(.secondary)
                             }
-                        }.contextMenu {
+                            .padding(.horizontal, 14).padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Theme.selectedPill : Theme.background.opacity(0.65))
+                            .cornerRadius(16)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(PlainButtonStyle()).contextMenu {
                             Button { title = c.title; sheet = .rename(c) } label: { Label("重命名", systemImage: "pencil") }
                             Button { export(c, json: true) } label: { Label("导出 JSON", systemImage: "square.and.arrow.up") }
                             Button { export(c, json: false) } label: { Label("导出 Markdown", systemImage: "doc.text") }
@@ -71,9 +83,20 @@ struct ConversationsView: View {
                         }
                     }
                     if rows.isEmpty { Text("没有匹配的会话").foregroundColor(.secondary).padding(40) }
-                    Text("长按会话可重命名、导出或删除").font(.caption).foregroundColor(.secondary)
-                    if let onSettings = onSettings { Button(action: onSettings) { Label("应用设置", systemImage: "gearshape").frame(minHeight: 44) } }
-                }.padding(18)
+                    Text("长按会话可重命名、导出或删除").font(.caption).foregroundColor(.secondary).padding(.top, 6)
+                    if let onSettings = onSettings {
+                        Button(action: onSettings) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "gearshape").foregroundColor(Theme.accent)
+                                Text("应用设置").font(.system(size: 15, weight: .medium)).foregroundColor(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+                            .background(Theme.inputFill).cornerRadius(16).contentShape(Rectangle())
+                        }.buttonStyle(PlainButtonStyle())
+                    }
+                }.padding(16)
             }.background(Theme.drawerBackground.edgesIgnoringSafeArea(.all))
                 .navigationTitle("对话空间").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: HStack(spacing: 12) {

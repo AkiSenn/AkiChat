@@ -13,11 +13,11 @@ struct ChatComposer: View {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty
     }
     private var placeholderText: String {
-        if let name = store.current?.character?.snapshot.fields.name { return "和 \(name) 说点什么…" }
-        return "向 \(store.providerName) 提问…"
+        if let name = store.current?.character?.snapshot.fields.name { return "和 \(name) 聊聊…" }
+        return "问问 \(store.providerName)…"
     }
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             if store.isGenerating && !store.generationStatus.isEmpty {
                 statusBar
             }
@@ -27,7 +27,7 @@ struct ChatComposer: View {
                         HStack(spacing: 8) {
                             ForEach(draft.images) { attachment in
                                 ZStack(alignment: .topTrailing) {
-                                    AttachmentThumbnail(attachment: attachment, maxPixel: 160).frame(width: 60, height: 60).clipped().cornerRadius(10)
+                                    AttachmentThumbnail(attachment: attachment, maxPixel: 160).frame(width: 60, height: 60).clipped().cornerRadius(12)
                                     Button { store.removeImage(attachment.id) } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(.system(size: 18))
@@ -44,7 +44,7 @@ struct ChatComposer: View {
                         if draft.text.isEmpty {
                             Text(placeholderText)
                                 .font(.system(size: 16))
-                                .foregroundColor(Color(UIColor.placeholderText))
+                                .foregroundColor(.secondary.opacity(0.75))
                                 .padding(.top, 9).padding(.leading, 4)
                                 .allowsHitTesting(false)
                         }
@@ -55,22 +55,32 @@ struct ChatComposer: View {
                     Button {
                         if store.isGenerating { store.stop() } else { store.send() }
                     } label: {
-                        Image(systemName: store.isGenerating ? "stop.fill" : "arrow.up")
-                            .font(.system(size: store.isGenerating ? 14 : 16, weight: .bold))
-                            .foregroundColor((store.isGenerating || canSend) ? .white : Color(UIColor.tertiaryLabel))
-                            .frame(width: 36, height: 36)
-                            .background(store.isGenerating ? Color(UIColor.systemRed) : (canSend ? Theme.accent : Color(UIColor.tertiarySystemFill)))
-                            .clipShape(Circle())
-                            .frame(width: 40, height: 40).contentShape(Rectangle())
+                        ZStack {
+                            if store.isGenerating {
+                                Circle().fill(Color(UIColor.systemRed))
+                            } else if canSend {
+                                Circle().fill(Theme.geminiGradient)
+                            } else {
+                                Circle().fill(Theme.elevated)
+                            }
+                            Image(systemName: store.isGenerating ? "stop.fill" : "arrow.up")
+                                .font(.system(size: store.isGenerating ? 13 : 16, weight: .bold))
+                                .foregroundColor((store.isGenerating || canSend) ? .white : .secondary.opacity(0.55))
+                        }
+                        .frame(width: 36, height: 36)
+                        .frame(width: 40, height: 40).contentShape(Rectangle())
                     }.accessibilityLabel(store.isGenerating ? "停止生成" : "发送")
                     .disabled(!store.isGenerating && !canSend)
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Button { onPhotos() } label: {
                         Image(systemName: "photo")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(store.provider?.supportsVision == true && !store.isGenerating && draft.images.count < 4 ? Theme.accent : Color.secondary.opacity(0.45))
-                            .frame(width: 40, height: 36).contentShape(Rectangle())
+                            .foregroundColor(store.provider?.supportsVision == true && !store.isGenerating && draft.images.count < 4 ? .primary.opacity(0.8) : .secondary.opacity(0.4))
+                            .frame(width: 36, height: 34)
+                            .background(Theme.elevated.opacity(0.7))
+                            .clipShape(Circle())
+                            .frame(width: 40, height: 40).contentShape(Rectangle())
                     }
                     .frame(minHeight: 40)
                     .disabled(store.isGenerating || store.provider?.supportsVision != true || draft.images.count >= 4)
@@ -81,38 +91,52 @@ struct ChatComposer: View {
                     Spacer(minLength: 4)
                     Button { onAdvanced() } label: {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(Theme.accent)
-                            .frame(width: 40, height: 36).contentShape(Rectangle())
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.primary.opacity(0.75))
+                            .frame(width: 36, height: 34)
+                            .background(Theme.elevated.opacity(0.7))
+                            .clipShape(Circle())
+                            .frame(width: 40, height: 40).contentShape(Rectangle())
                     }.frame(minHeight: 40).accessibilityLabel("会话控制台")
                 }
-            }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
-                .background(BlurView()).cornerRadius(22)
-                .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.hairline, lineWidth: 0.75))
-                .padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
+            .background(Theme.card)
+            .cornerRadius(28)
+            .overlay(
+                Group {
+                    if store.isGenerating {
+                        RoundedRectangle(cornerRadius: 28).stroke(Theme.geminiBorderGradient, lineWidth: 1.25)
+                    } else {
+                        RoundedRectangle(cornerRadius: 28).stroke(Theme.hairline, lineWidth: 0.6)
+                    }
+                }
+            )
+            .padding(.horizontal, 12).padding(.bottom, 8)
         }
+        .background(Theme.background)
     }
     private var statusBar: some View {
         HStack(spacing: 8) {
-            ProgressView().scaleEffect(0.7)
+            GeminiSparkleView(size: 14, animated: true)
             Text(store.generationStatus).font(.caption).foregroundColor(.secondary).lineLimit(1)
             Spacer(minLength: 8)
-            Button("停止") { store.stop() }.font(.caption).foregroundColor(Color(UIColor.systemRed))
+            Button("停止") { store.stop() }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color(UIColor.systemRed))
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .background(Theme.card).cornerRadius(14)
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 0.5))
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(Theme.card).clipShape(Capsule())
         .padding(.horizontal, 16)
         .transition(.opacity)
     }
     private func featureButton(_ title: String, symbol: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol).font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 10).padding(.vertical, 7)
+                .padding(.horizontal, 11).padding(.vertical, 7)
                 .foregroundColor(active ? Theme.accent : .secondary)
-                .background(active ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.04))
-                .cornerRadius(14)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? Theme.accent.opacity(0.28) : Theme.hairline, lineWidth: 0.5))
+                .background(active ? Theme.selectedPill : Theme.elevated.opacity(0.75))
+                .clipShape(Capsule())
         }.frame(minHeight: 40).accessibilityIdentifier(id).accessibilityValue(active ? "已开启" : "已关闭")
     }
     private var thinkingActive: Bool { ThinkingPolicy.active(store.provider, store.current) }

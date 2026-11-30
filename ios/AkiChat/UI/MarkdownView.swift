@@ -270,8 +270,8 @@ private struct CodeBlockView: View {
             }
         }
         .background(Theme.codeBackground)
-        .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.hairline, lineWidth: 0.75))
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.hairline, lineWidth: 0.6))
     }
     private var copyButton: some View {
         Button {
