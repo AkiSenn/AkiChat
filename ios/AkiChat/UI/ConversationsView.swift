@@ -101,7 +101,7 @@ struct ConversationsView: View {
     private func renameEditor(_ c: Conversation) -> some View {
         NavigationView {
             VStack(spacing: 20) {
-                TextField("会话名称", text: $title).textFieldStyle(RoundedBorderTextFieldStyle())
+                TextField("会话名称", text: $title).roundedInputStyle()
                 Button("保存") { store.rename(c.id, title: title); sheet = nil }
                 Spacer()
             }.padding().navigationTitle("重命名").navigationBarItems(trailing: Button("取消") { sheet = nil })

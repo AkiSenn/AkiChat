@@ -32,12 +32,11 @@ struct ChatView: View {
                 ZStack(alignment: .leading) {
                     messageList
                     if !showDrawer {
-                        Color.clear.frame(width: 16).contentShape(Rectangle())
+                        Color.clear.frame(width: 14).contentShape(Rectangle())
                             .gesture(
                                 DragGesture(minimumDistance: 20).onEnded { value in
                                     if value.translation.width > 48 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
-                                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                                        withAnimation(.easeOut(duration: 0.22)) { showDrawer = true }
+                                        openDrawer()
                                     }
                                 }
                             )
@@ -47,28 +46,33 @@ struct ChatView: View {
             }
             if showDrawer {
                 Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } }
-                ConversationsView(onSelect: { withAnimation(.easeOut(duration: 0.2)) { showDrawer = false } },
-                                  onSettings: { showDrawer = false; sheet = .settings },
-                                  onCharacters: { showDrawer = false; sheet = .characters })
+                    .onTapGesture { closeDrawer() }
+                    .zIndex(1)
+                    .transition(.opacity)
+                ConversationsView(onSelect: { closeDrawer() },
+                                  onSettings: { showDrawer = false; drawerDrag = 0; sheet = .settings },
+                                  onCharacters: { showDrawer = false; drawerDrag = 0; sheet = .characters })
                     .environmentObject(store)
                     .frame(width: min(350, UIScreen.main.bounds.width * 0.86))
-                    .background(Theme.drawerBackground.edgesIgnoringSafeArea(.all))
+                    .background(Theme.drawerBackground)
                     .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
                     .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
                     .offset(x: min(0, drawerDrag))
-                    .gesture(
-                        DragGesture(minimumDistance: 16).onChanged { value in
-                            if value.translation.width < 0 { drawerDrag = value.translation.width }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 24).onChanged { value in
+                            if value.translation.width < 0 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                                drawerDrag = value.translation.width
+                            }
                         }.onEnded { value in
                             if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
-                                withAnimation(.easeOut(duration: 0.2)) { showDrawer = false; drawerDrag = 0 }
+                                closeDrawer()
                             } else {
                                 withAnimation(.easeOut(duration: 0.2)) { drawerDrag = 0 }
                             }
                         }
                     )
-                    .transition(.move(edge: .leading))
+                    .zIndex(2)
+                    .transition(.opacity)
             }
         }
         .background(Theme.background.edgesIgnoringSafeArea(.all))
@@ -114,6 +118,17 @@ struct ChatView: View {
         case .edit(let message): editSheet(message)
         }
     }
+    private func openDrawer() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        drawerDrag = 0
+        withAnimation(.easeOut(duration: 0.2)) { showDrawer = true }
+    }
+    private func closeDrawer() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            showDrawer = false
+            drawerDrag = 0
+        }
+    }
     private func openPanel(_ destination: ChatSheet) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sheet = destination
@@ -133,8 +148,7 @@ struct ChatView: View {
     private var header: some View {
         HStack(spacing: 12) {
             IconButton(symbol: "line.horizontal.3", label: "会话抽屉") {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                withAnimation(.easeOut(duration: 0.22)) { showDrawer = true }
+                openDrawer()
             }
             Button {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
