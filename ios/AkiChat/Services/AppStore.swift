@@ -54,7 +54,13 @@ final class AppStore: ObservableObject {
     private func resolveProvider() {
         guard let base = providers.first(where: { $0.id == current?.providerID }) else { provider = nil; return }
         let id = current?.options.modelID ?? base.modelID
-        provider = models(for: base.id).first(where: { $0.id == id })?.apply(to: base)
+        if let matched = models(for: base.id).first(where: { $0.id == id }) {
+            provider = matched.apply(to: base)
+        } else if !id.isEmpty && id == base.modelID {
+            provider = base
+        } else {
+            provider = nil
+        }
     }
     var messages: [Message] { current?.messages ?? [] }
     var draft: String { composer.text }
@@ -74,20 +80,34 @@ final class AppStore: ObservableObject {
             #endif
             }
             // Decode everything before enabling writes; never overwrite an unreadable store.
-            providers = (try db.load("providers.v1", as: [Provider].self) ?? [.deepSeek, .openAI]).map(ProviderNaming.normalize)
-            catalogs = try db.load("catalogs.v2", as: [ModelCatalog].self) ?? []
-            characters = try db.load("characters.v1", as: [CharacterRecord].self) ?? []
-            settings = try db.load("settings.v1", as: AppSettings.self) ?? AppSettings()
-            if settings.advanced == nil { settings.options = settings.options }
+            let loadedProviders = try db.load("providers.v1", as: [Provider].self)
+            let normalizedProviders = (loadedProviders ?? [.deepSeek, .openAI]).map(ProviderNaming.normalize)
+            providers = normalizedProviders
+            let loadedCatalogs = try db.load("catalogs.v2", as: [ModelCatalog].self)
+            catalogs = loadedCatalogs ?? []
+            let loadedCharacters = try db.load("characters.v1", as: [CharacterRecord].self)
+            characters = loadedCharacters ?? []
+            let loadedSettings = try db.load("settings.v1", as: AppSettings.self)
+            settings = loadedSettings ?? AppSettings()
+            var settingsChanged = loadedSettings == nil
+            if settings.advanced == nil { settings.options = settings.options; settingsChanged = true }
             // Snapshot the former shared consent once; summary changes must never re-authorize search.
-            if settings.options.searchConsent == nil { settings.options.searchConsent = settings.options.externalConsent }
-            conversations = try db.loadConversations() ?? []
+            if settings.options.searchConsent == nil { settings.options.searchConsent = settings.options.externalConsent; settingsChanged = true }
+            let loadedConversations = try db.loadConversations()
+            conversations = loadedConversations ?? []
             for i in conversations.indices {
                 for j in conversations[i].messages.indices where conversations[i].messages[j].state == .generating {
                     conversations[i].messages[j].state = .stopped
                     dirtyConversationIDs.insert(conversations[i].id)
                 }
             }
+            dirtyRecords = []
+            if loadedProviders == nil || loadedProviders != normalizedProviders { dirtyRecords.insert(.providers) }
+            if loadedCatalogs == nil { dirtyRecords.insert(.catalogs) }
+            if loadedCharacters == nil { dirtyRecords.insert(.characters) }
+            if settingsChanged { dirtyRecords.insert(.settings) }
+            // Keep .conversations dirty so legacy unsharded stores migrate once; already-sharded stores with empty dirtyIDs no-op.
+            dirtyRecords.insert(.conversations)
             database = db
             if providers.isEmpty { providers = [.deepSeek] }
             selectedID = conversations.sorted { $0.updatedAt > $1.updatedAt }.first?.id
@@ -99,10 +119,11 @@ final class AppStore: ObservableObject {
         composer.load(current); chat.select(selectedID, messages: messages); resolveProvider(); refreshSearchCredential()
         lifecycle = NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in
             guard let self = self else { return }
+            self.endBackgroundTask()
             self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save conversation") { [weak self] in self?.endBackgroundTask() }
-            self.stop(); self.flushPersistence { self.endBackgroundTask() }
+            self.stop(); self.flushPersistence { [weak self] in self?.endBackgroundTask() }
         }
-        persist()
+        if !dirtyRecords.isEmpty { persist() }
     }
     private func endBackgroundTask() {
         if backgroundTask != .invalid { UIApplication.shared.endBackgroundTask(backgroundTask); backgroundTask = .invalid }
@@ -127,7 +148,7 @@ final class AppStore: ObservableObject {
     }
     func exportConversations() -> [Conversation] { commitDraft(); return conversations }
     private func loadSelection() {
-        composer.load(current); chat.select(selectedID, messages: messages); resolveProvider(); refreshSearchCredential()
+        composer.load(current); chat.select(selectedID, messages: messages); resolveProvider()
     }
     func setThinking(_ value: Bool) {
         guard !isGenerating, let p = provider, p.supportsThinking, value || ThinkingPolicy.canDisable(p) else { return }
@@ -262,11 +283,22 @@ final class AppStore: ObservableObject {
     func selectModel(providerID: UUID, modelID: String) {
         guard !isGenerating, let base = providers.first(where: { $0.id == providerID }), let model = models(for: providerID).first(where: { $0.id == modelID }) else { return }
         let resolved = model.apply(to: base)
+        var disabledAutoSearch = false
         mutate(messagesChanged: false) {
             $0.providerID = providerID; $0.options.modelID = modelID; $0.options.context.calibration = nil
-            if !resolved.options.supportsTools { $0.options.toolsEnabled = false }
+            if !resolved.options.supportsTools {
+                $0.options.toolsEnabled = false
+                if $0.options.searchMode == .automatic {
+                    $0.options.searchMode = .off
+                    disabledAutoSearch = true
+                }
+            }
         }
-        if !resolved.supportsVision && !draftImages.isEmpty { notice = "附件已保留，当前模型不支持图片；请移除附件或切换支持图片的模型。" }
+        if !resolved.supportsVision && !draftImages.isEmpty {
+            notice = "附件已保留，当前模型不支持图片；请移除附件或切换支持图片的模型。"
+        } else if disabledAutoSearch {
+            notice = "当前模型不支持自动工具搜索，已关闭自动联网；如需联网可在联网面板切换为“每次搜索”。"
+        }
         persist()
     }
     func models(for providerID: UUID) -> [ModelRecord] {
@@ -294,9 +326,15 @@ final class AppStore: ObservableObject {
             if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == oldID {
                 providers[pIndex].modelID = model.id; providers[pIndex].displayName = model.name
             }
-            for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == oldID {
-                conversations[i].options.modelID = model.id
-                dirtyConversationIDs.insert(conversations[i].id)
+            for i in conversations.indices {
+                var changed = false
+                if conversations[i].providerID == providerID && conversations[i].options.modelID == oldID {
+                    conversations[i].options.modelID = model.id; changed = true
+                }
+                if conversations[i].options.context.summaryProviderID == providerID && conversations[i].options.context.summaryModelID == oldID {
+                    conversations[i].options.context.summaryModelID = model.id; changed = true
+                }
+                if changed { dirtyConversationIDs.insert(conversations[i].id) }
             }
         } else if let index = catalog.models.firstIndex(where: { $0.id == model.id }) {
             catalog.models[index] = model
@@ -313,9 +351,15 @@ final class AppStore: ObservableObject {
             providers[pIndex].displayName = c.models.first?.name ?? ""
         }
         replaceCatalog(c)
-        for i in conversations.indices where conversations[i].providerID == providerID && conversations[i].options.modelID == id {
-            conversations[i].options.modelID = c.models.first?.id
-            dirtyConversationIDs.insert(conversations[i].id)
+        for i in conversations.indices {
+            var changed = false
+            if conversations[i].providerID == providerID && conversations[i].options.modelID == id {
+                conversations[i].options.modelID = c.models.first?.id; changed = true
+            }
+            if conversations[i].options.context.summaryProviderID == providerID && conversations[i].options.context.summaryModelID == id {
+                conversations[i].options.context.summaryModelID = nil; changed = true
+            }
+            if changed { dirtyConversationIDs.insert(conversations[i].id) }
         }
         resolveProvider(); persist(immediate: true)
     }
@@ -424,16 +468,18 @@ final class AppStore: ObservableObject {
         if let selectedID = selectedID { dirtyConversationIDs.insert(selectedID) }
         persist()
     }
+    private func validateReadyToSend(hasImages: Bool) throws {
+        guard let p = provider, !p.modelID.isEmpty else { throw AppError.validation("请先选择模型") }
+        _ = try JSONHTTPClient.request(url: Endpoint.chatURL(p.baseURL, path: p.options.chatPath, allowLANHTTP: p.kind == .workBuddy && (p.options.workBuddy?.allowLANHTTP ?? false)), key: KeychainStore.read(p.apiKeyReference) ?? "")
+        if hasImages && !p.supportsVision { throw AppError.validation("当前模型不支持图片，请切换模型或移除附件。") }
+    }
     func send() {
         guard !isGenerating else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !draftImages.isEmpty else { return }
         // Validate configuration before clearing the persisted draft.
-        do {
-            guard let p = provider, !p.modelID.isEmpty else { throw AppError.validation("请先选择模型") }
-            _ = try JSONHTTPClient.request(url: Endpoint.chatURL(p.baseURL, path: p.options.chatPath, allowLANHTTP: p.kind == .workBuddy && (p.options.workBuddy?.allowLANHTTP ?? false)), key: KeychainStore.read(p.apiKeyReference) ?? "")
-            if !draftImages.isEmpty && !p.supportsVision { throw AppError.validation("当前模型不支持图片，请切换模型或移除附件。") }
-        } catch { notice = error.localizedDescription; return }
+        do { try validateReadyToSend(hasImages: !draftImages.isEmpty) }
+        catch { notice = error.localizedDescription; return }
         let user = Message(role: .user, content: text, images: draftImages)
         mutate {
             if $0.messages.isEmpty { $0.title = String((text.isEmpty ? "图片对话" : text).prefix(30)) }
@@ -442,27 +488,35 @@ final class AppStore: ObservableObject {
         composer.load(current); chat.requestLatest(); beginGeneration()
     }
     func editAndResend(_ id: UUID, text: String) {
-        stop()
+        guard !isGenerating else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let index = messages.firstIndex(where: { $0.id == id && $0.role == .user }) else { return }
-        mutate {
-            if $0.activeSummary != nil { $0.activeSummaryID = nil }
-            $0.messages[index].content = text
-            $0.messages.removeSubrange((index + 1)..<$0.messages.count)
-            $0.updatedAt = Date()
+        guard !trimmed.isEmpty || !messages[index].images.isEmpty else { return }
+        do { try validateReadyToSend(hasImages: !messages[index].images.isEmpty) }
+        catch { notice = error.localizedDescription; return }
+        mutate { c in
+            let affected = Set(c.messages[index...].map(\.id))
+            if c.activeSummary?.coveredMessageIDs.contains(where: { affected.contains($0) }) == true { c.activeSummaryID = nil }
+            c.messages[index].content = trimmed
+            c.messages.removeSubrange((index + 1)..<c.messages.count)
+            c.updatedAt = Date()
         }
-        beginGeneration()
+        chat.requestLatest(); beginGeneration()
     }
     func regenerate(from id: UUID) {
+        guard !isGenerating else { return }
         guard id != current?.character?.greetingMessageID else { notice = "开场白来自角色卡，不需要付费重新生成；可在角色详情中选择开场白创建新对话。"; return }
-        stop()
         guard let index = messages.firstIndex(where: { $0.id == id }),
               let userIndex = messages[...index].lastIndex(where: { $0.role == .user }) else { return }
+        do { try validateReadyToSend(hasImages: !messages[userIndex].images.isEmpty) }
+        catch { notice = error.localizedDescription; return }
         mutate { c in
             let removed = Set(c.messages[(userIndex + 1)...].map(\.id))
             if c.activeSummary?.coveredMessageIDs.contains(where: { removed.contains($0) }) == true { c.activeSummaryID = nil }
             c.messages.removeSubrange((userIndex + 1)..<c.messages.count)
+            c.updatedAt = Date()
         }
-        beginGeneration()
+        chat.requestLatest(); beginGeneration()
     }
     private func beginGeneration() {
         guard let p = provider, let c = current else { return }
@@ -492,7 +546,7 @@ final class AppStore: ObservableObject {
                 self.chat.receive(messages)
                 if self.generationStatus != status { self.generationStatus = status }
                 if Date().timeIntervalSince(self.lastCheckpoint) >= 2 {
-                    self.mutate { $0.messages = messages; $0.updatedAt = Date() }
+                    self.mutate(messagesChanged: false) { $0.messages = messages; $0.updatedAt = Date() }
                     self.lastCheckpoint = Date(); self.persist(immediate: true)
                 }
             }, completion: { [weak self] result in
@@ -527,7 +581,7 @@ final class AppStore: ObservableObject {
             else if let selected = provider { p = selected }
             else { throw AppError.validation("请选择摘要模型") }
             generationStatus = "正在压缩上下文（原始历史保留）"
-            compression = try SummaryService.generate(provider: p, key: KeychainStore.read(p.apiKeyReference) ?? "", conversation: c) { [weak self] result in
+            compression = try SummaryService.generate(provider: p, key: KeychainStore.read(p.apiKeyReference) ?? "", conversation: c, senderFactory: senderFactory) { [weak self] result in
                 guard let self = self, self.generationID == token else { return }
                 self.compression = nil
                 switch result {
@@ -602,8 +656,13 @@ final class AppStore: ObservableObject {
         }
         var next = providers
         if let i = next.firstIndex(where: { $0.id == value.id }) { next[i] = value } else { next.append(value) }
+        if deleteKey && value.id == current?.providerID { stop() }
         cancelModelRefresh(value.id)
-        providers = next; resolveProvider(); refreshSearchCredential(); persist(immediate: true)
+        providers = next
+        if let searchID = settings.options.searchProviderID, !searchProviders.contains(where: { $0.id == searchID }) {
+            settings.options.searchProviderID = nil
+        }
+        resolveProvider(); refreshSearchCredential(); persist(immediate: true)
         if !deleteKey { refreshModels(value.id) }
     }
     func chooseDefaultModel(providerID: UUID, modelID: String) throws {
@@ -692,6 +751,10 @@ final class AppStore: ObservableObject {
                 c.providerID = p.id
                 c.options.modelID = nil
                 c.options.context.calibration = nil
+            }
+            if let summaryID = c.options.context.summaryProviderID, !providers.contains(where: { $0.id == summaryID }) {
+                c.options.context.summaryProviderID = nil
+                c.options.context.summaryModelID = nil
             }
             for j in c.messages.indices where c.messages[j].state == .generating { c.messages[j].state = .stopped }
             conversations.append(c)

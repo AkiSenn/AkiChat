@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import Darwin
 
 protocol SearchProviderService {
     @discardableResult func search(query: String, count: Int, completion: @escaping (Result<[SearchSource], Error>) -> Void) -> Cancellable
@@ -18,11 +19,11 @@ final class DeepSeekSearchService: SearchProviderService {
             client.start(request, configuration: configuration()) { result in
                 completion(Result {
                     guard let object = try JSONSerialization.jsonObject(with: result.get()) as? [String: Any], let results = object["results"] as? [[String: Any]] else { throw AppError.malformed }
-                    return results.prefix(count).compactMap { row in
+                    return Array(results.compactMap { row in
                         guard let url = row["url"] as? String, ToolPolicy.publicURL(url) != nil else { return nil }
                         return SearchSource(title: String((row["title"] as? String ?? url).prefix(500)), url: url,
                             summary: String((row["summary"] as? String ?? row["snippet"] as? String ?? "").prefix(4000)), query: query)
-                    }
+                    }.prefix(count))
                 })
             }
         } catch { DispatchQueue.main.async { completion(.failure(error)) } }
@@ -51,8 +52,10 @@ enum ToolPolicy {
               let rawHost = c.host?.lowercased(), c.user == nil, c.password == nil else { return nil }
         let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "."))
         // Search/fetch runs at the selected external search provider, never against the device's local network.
+        var ipv4 = in_addr()
         guard host.contains("."), host != "localhost", !host.hasSuffix(".local"), !host.hasSuffix(".localhost"), !host.contains(":"),
-              host.range(of: "^[0-9.]+$", options: .regularExpression) == nil else { return nil }
+              host.range(of: "^[0-9.]+$", options: .regularExpression) == nil,
+              inet_aton(host, &ipv4) == 0 else { return nil }
         return c.url
     }
     static func definitions(_ options: ConversationOptions, canSearch: Bool) -> [[String: Any]] {
@@ -85,8 +88,19 @@ final class BuiltInToolExecutor: ToolExecuting {
         func failure(_ error: Error) { completion(ToolRecord(call: call, result: Self.json(["error": error.localizedDescription]), failed: true)) }
         do {
             let allowed = ToolPolicy.definitions(options, canSearch: search != nil).compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
-            guard allowed.contains(call.function.name), call.type == "function", !call.id.isEmpty, call.function.arguments.utf8.count <= 65536,
-                  let args = try JSONSerialization.jsonObject(with: Data(call.function.arguments.utf8)) as? [String: Any] else { throw AppError.validation("工具不在白名单、未获授权或参数 JSON 无效。") }
+            let rawArgs = call.function.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+            let args: [String: Any]
+            if rawArgs.isEmpty && call.function.name == "current_time" {
+                args = [:]
+            } else {
+                guard let decoded = try JSONSerialization.jsonObject(with: Data(call.function.arguments.utf8)) as? [String: Any] else {
+                    throw AppError.validation("工具不在白名单、未获授权或参数 JSON 无效。")
+                }
+                args = decoded
+            }
+            guard allowed.contains(call.function.name), call.type == "function", !call.id.isEmpty, call.function.arguments.utf8.count <= 65536 else {
+                throw AppError.validation("工具不在白名单、未获授权或参数 JSON 无效。")
+            }
             switch call.function.name {
             case "web_search":
                 guard Set(args.keys) == ["query"], let query = args["query"] as? String, let search = search else { throw AppError.validation("搜索参数或权限无效") }

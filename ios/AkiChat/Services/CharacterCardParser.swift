@@ -183,7 +183,9 @@ enum CharacterCardParser {
         var selected: CharacterRecord?, warnings: [String] = []
         for key in ["ccv3", "chara"] {
             for (_, text) in candidates.filter({ $0.0 == key }) {
-                let cleaned = Data(text.filter { ![9, 10, 13, 32].contains($0) })
+                var cleaned = Data(text.filter { ![9, 10, 13, 32].contains($0) })
+                let rem = cleaned.count % 4
+                if rem == 2 || rem == 3 { cleaned.append(contentsOf: repeatElement(UInt8(ascii: "="), count: 4 - rem)) }
                 let decoded = Data(base64Encoded: cleaned) ?? (typeIsRawJSON(text) ? text : Data())
                 guard decoded.count <= jsonLimit else { throw CharacterImportError.limit("角色 JSON 最多 512 KiB") }
                 do {

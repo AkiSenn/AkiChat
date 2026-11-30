@@ -7,6 +7,7 @@ struct GrowingTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> ComposerTextView {
         let view = ComposerTextView()
         view.font = .systemFont(ofSize: 16)
+        view.textColor = .label
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
         view.delegate = context.coordinator
@@ -21,7 +22,7 @@ struct GrowingTextView: UIViewRepresentable {
     }
     func updateUIView(_ view: ComposerTextView, context: Context) {
         context.coordinator.parent = self
-        if view.text != text { view.text = text; view.measureHeight() }
+        if view.markedTextRange == nil && view.text != text { view.text = text; view.measureHeight() }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {

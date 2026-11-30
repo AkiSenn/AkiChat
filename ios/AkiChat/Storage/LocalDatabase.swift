@@ -74,6 +74,7 @@ final class LocalDatabase: RecordDatabase {
     func loadConversations() throws -> [Conversation]? {
         var result: Result<[Conversation]?, Error>!
         context.performAndWait {
+            defer { context.reset() }
             result = Result {
                 if let indexRecord = try fetchOne(Self.conversationsIndexKey),
                    let indexData = indexRecord.value(forKey: "payload") as? Data {
@@ -103,6 +104,7 @@ final class LocalDatabase: RecordDatabase {
         var failure: Error?
         var writtenShards = 0
         context.performAndWait {
+            defer { context.reset() }
             do {
                 let encoder = JSONEncoder()
                 let existingIndexData = try fetchOne(Self.conversationsIndexKey)?.value(forKey: "payload") as? Data
@@ -112,7 +114,7 @@ final class LocalDatabase: RecordDatabase {
                 if existingIDs == nil {
                     targetIDs = currentSet
                 } else if dirtyIDs.isEmpty && deletedIDs.isEmpty && existingIDs == orderedIDs {
-                    targetIDs = currentSet
+                    targetIDs = []
                 } else {
                     targetIDs = dirtyIDs.union(currentSet.subtracting(existingSet))
                 }
@@ -122,11 +124,14 @@ final class LocalDatabase: RecordDatabase {
                 }
                 let removed = deletedIDs.union(existingSet.subtracting(currentSet)).subtracting(currentSet)
                 for id in removed { try deleteExact(Self.itemKey(id)) }
-                if existingIDs == nil || existingIDs != orderedIDs {
+                let indexChanged = existingIDs == nil || existingIDs != orderedIDs
+                if indexChanged {
                     try upsert(Self.conversationsIndexKey, data: try encoder.encode(orderedIDs))
                 }
                 if existingIDs == nil { try deleteExact(Self.conversationsKey) }
-                try context.save()
+                if writtenShards > 0 || !removed.isEmpty || indexChanged {
+                    try context.save()
+                }
             } catch { context.rollback(); failure = error }
         }
         if let failure = failure { throw failure }
@@ -141,6 +146,7 @@ final class LocalDatabase: RecordDatabase {
         }
         var result: Result<T?, Error>!
         context.performAndWait {
+            defer { context.reset() }
             result = Result {
                 guard let record = try fetchOne(key), let data = record.value(forKey: "payload") as? Data else { return nil }
                 return try JSONDecoder().decode(type, from: data)
@@ -152,6 +158,7 @@ final class LocalDatabase: RecordDatabase {
         let data = try JSONEncoder().encode(value)
         var failure: Error?
         context.performAndWait {
+            defer { context.reset() }
             do {
                 if key == Self.conversationsKey {
                     try deleteExact(Self.conversationsIndexKey)
@@ -166,6 +173,7 @@ final class LocalDatabase: RecordDatabase {
     func delete(_ key: String) throws {
         var failure: Error?
         context.performAndWait {
+            defer { context.reset() }
             do {
                 try deleteExact(key)
                 if key == Self.conversationsKey {

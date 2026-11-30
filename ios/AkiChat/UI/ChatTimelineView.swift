@@ -9,6 +9,7 @@ struct ChatTimelineView: View {
     var character: CharacterIdentity? = nil
     var greetingID: UUID? = nil
     var thinkingExpected: Bool = false
+    var isGenerating: Bool = false
     @StateObject private var follow = ScrollFollowController()
     var body: some View {
         ScrollViewReader { proxy in
@@ -17,7 +18,7 @@ struct ChatTimelineView: View {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         if presentation.rows.isEmpty { welcome }
                         ForEach(presentation.rows) { cell in
-                            LiveMessageRow(cell: cell, fontSize: fontSize, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).id(cell.id)
+                            LiveMessageRow(cell: cell, fontSize: fontSize, isGenerating: isGenerating, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).id(cell.id)
                         }
                         Color.clear.frame(height: 8).id("latest")
                     }.padding(.horizontal, 16).padding(.vertical, 16).background(ScrollMetricsReader(controller: follow))
@@ -25,7 +26,7 @@ struct ChatTimelineView: View {
                 .onAppear { follow.resume(); DispatchQueue.main.async { proxy.scrollTo("latest", anchor: .bottom) } }
                 .onChange(of: presentation.sessionID) { _ in follow.resume(); proxy.scrollTo("latest", anchor: .bottom) }
                 .onChange(of: presentation.scrollRequest) { _ in follow.resume(); proxy.scrollTo("latest", anchor: .bottom) }
-                if !follow.following {
+                if !follow.following && !presentation.rows.isEmpty {
                     Button {
                         follow.resume(); withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo("latest", anchor: .bottom) }
                     } label: {
@@ -50,13 +51,14 @@ struct ChatTimelineView: View {
 private struct LiveMessageRow: View {
     @ObservedObject var cell: MessageCell
     let fontSize: Double
+    var isGenerating: Bool
     var onRetry: (UUID) -> Void
     var onEdit: (Message) -> Void
     var character: CharacterIdentity?
     var greetingID: UUID?
     var thinkingExpected: Bool
     var body: some View {
-        MessageRow(message: cell.message, fontSize: fontSize, isActive: cell.message.state == .generating,
+        MessageRow(message: cell.message, fontSize: fontSize, isActive: cell.message.state == .generating, isGenerating: isGenerating,
                    onRetry: { onRetry(cell.id) }, onEdit: { onEdit(cell.message) }, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).equatable()
     }
 }

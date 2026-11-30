@@ -4,15 +4,8 @@ import UIKit
 struct StreamingMarkdownView: View {
     let source: String
     let size: Double
-    @State private var rendered = ""
-    // Keep one clock across incoming snapshots so continuous output cannot reset the interval.
-    @State private var renderClock = Timer.publish(every: 0.35, on: .main, in: .common).autoconnect()
     var body: some View {
-        MarkdownView(source: rendered, size: size, cacheResult: false)
-            .onAppear { rendered = source }
-            .onReceive(renderClock) { _ in
-                if rendered != source { rendered = source }
-            }
+        MarkdownView(source: source, size: size, cacheResult: false, streaming: true)
     }
 }
 
@@ -138,10 +131,44 @@ final class MarkdownDocument: ObservableObject {
     private var request = UUID()
     private var requestedSource: String?
     private var pending: BlockOperation?
+    private var throttleWork: DispatchWorkItem?
+    private var lastStreamRender = Date.distantPast
     private let parser: (String) -> [MarkdownBlock]
     init(parser: @escaping (String) -> [MarkdownBlock] = MarkdownParser.blocks) { self.parser = parser }
-    func load(_ source: String, cacheResult: Bool = true) {
-        guard source != requestedSource else { return }
+    func load(_ source: String, cacheResult: Bool = true, streaming: Bool = false) {
+        if streaming {
+            guard source != requestedSource else { return }
+            let elapsed = Date().timeIntervalSince(lastStreamRender)
+            if elapsed >= 0.30 || blocks.isEmpty {
+                throttleWork?.cancel(); throttleWork = nil
+                lastStreamRender = Date()
+                runParse(source, cacheResult: false)
+            } else if throttleWork == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self else { return }
+                    self.throttleWork = nil
+                    self.lastStreamRender = Date()
+                    if let latest = self.latestStreamSource { self.runParse(latest, cacheResult: false) }
+                }
+                latestStreamSource = source
+                throttleWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, 0.30 - elapsed), execute: work)
+            } else {
+                latestStreamSource = source
+            }
+            return
+        }
+        throttleWork?.cancel(); throttleWork = nil; latestStreamSource = nil
+        if source == requestedSource && !blocks.isEmpty {
+            if cacheResult && Self.cache.object(forKey: source as NSString) == nil {
+                Self.cache.setObject(Entry(blocks), forKey: source as NSString, cost: source.utf8.count * 3)
+            }
+            return
+        }
+        runParse(source, cacheResult: cacheResult)
+    }
+    private var latestStreamSource: String?
+    private func runParse(_ source: String, cacheResult: Bool) {
         pending?.cancel()
         requestedSource = source; let token = UUID(); request = token
         if cacheResult, let cached = Self.cache.object(forKey: source as NSString) { blocks = cached.blocks; return }
@@ -156,18 +183,22 @@ final class MarkdownDocument: ObservableObject {
         }
         pending = operation; Self.queue.addOperation(operation)
     }
-    deinit { pending?.cancel() }
+    deinit { throttleWork?.cancel(); pending?.cancel() }
 }
 
 struct MarkdownView: View {
     let source: String
     let size: Double
     var cacheResult = true
+    var streaming = false
     @StateObject private var document = MarkdownDocument()
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(document.blocks) { block in MarkdownBlockView(block: block, size: size).equatable() }
-        }.onAppear { document.load(source, cacheResult: cacheResult) }.onChange(of: source) { document.load($0, cacheResult: cacheResult) }
+        }
+        .onAppear { document.load(source, cacheResult: cacheResult, streaming: streaming) }
+        .onChange(of: source) { document.load($0, cacheResult: cacheResult, streaming: streaming) }
+        .onChange(of: streaming) { document.load(source, cacheResult: cacheResult, streaming: $0) }
     }
 }
 private struct MarkdownBlockView: View, Equatable {
@@ -265,15 +296,16 @@ struct MarkdownTable: View {
         }
     }
     var body: some View {
-        ScrollView(.horizontal) {
+        let tableRows = rows
+        return ScrollView(.horizontal) {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows.indices, id: \.self) { row in
+                ForEach(Array(tableRows.enumerated()), id: \.offset) { row in
                     HStack(alignment: .top, spacing: 0) {
-                        ForEach(rows[row].indices, id: \.self) { column in
-                            NativeRichText(text: rows[row][column], size: max(12, size - 2), bold: row == 0, markdown: true)
+                        ForEach(Array(row.element.enumerated()), id: \.offset) { column in
+                            NativeRichText(text: column.element, size: max(12, size - 2), bold: row.offset == 0, markdown: true)
                                 .frame(width: 144, alignment: .leading).padding(10)
                         }
-                    }.background(row == 0 ? Theme.accent.opacity(0.08) : Theme.card)
+                    }.background(row.offset == 0 ? Theme.accent.opacity(0.08) : Theme.card)
                     Divider()
                 }
             }

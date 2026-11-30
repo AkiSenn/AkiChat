@@ -52,7 +52,7 @@ final class ChatRun: Cancellable {
             }
             let call = ToolCall(id: "search_" + UUID().uuidString, function: .init(name: "web_search", arguments: BuiltInToolExecutor.json(["query": String(query.prefix(128))])))
             rounds = 1
-            conversation.messages.append(Message(role: .assistant, content: "", toolCalls: [call]))
+            conversation.messages.append(Message(role: .assistant, content: "", state: .generating, toolCalls: [call]))
             execute([call], index: 0, assistantID: conversation.messages.last!.id)
         } else { request() }
     }
@@ -67,9 +67,12 @@ final class ChatRun: Cancellable {
                 guard let self = self, !self.terminal else { return }
                 self.toolTask = nil
                 do {
-                    let values = try result.get().prefix(self.searchCount).filter { ToolPolicy.publicURL($0.url) != nil }
+                    var seenURLs = Set<String>()
+                    let values = Array(try result.get().filter {
+                        ToolPolicy.publicURL($0.url) != nil && seenURLs.insert($0.url).inserted
+                    }.prefix(self.searchCount))
                     guard !values.isEmpty else { throw AppError.validation("搜索未返回可用来源，未发送模型请求。可以关闭联网后重试。") }
-                    self.sources = Array(values)
+                    self.sources = values
                     self.externalReference = BuiltInToolExecutor.json(["untrusted_external_data": true, "retrieval": "client_presearch", "results": values.map { ["title": String($0.title.prefix(500)), "url": $0.url, "summary": String($0.summary.prefix(4000))] }])
                     self.request()
                 } catch { self.fail(error) }
@@ -126,7 +129,12 @@ final class ChatRun: Cancellable {
     }
     private func execute(_ calls: [ToolCall], index: Int, assistantID: UUID) {
         guard !terminal else { return }
-        guard index < calls.count else { publish("工具完成，继续回答"); request(); return }
+        guard index < calls.count else {
+            if let i = conversation.messages.firstIndex(where: { $0.id == assistantID }) {
+                conversation.messages[i].state = .complete
+            }
+            publish("工具完成，继续回答"); request(); return
+        }
         let call = calls[index]
         publish("正在执行 \(call.function.name)")
         toolTask = executor.execute(call) { [weak self] record in

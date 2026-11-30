@@ -8,6 +8,7 @@ struct SearchPanel: View {
     @State private var key = ""
     @State private var status = ""
     @State private var autoRejectedNotice = false
+    @State private var rejectionTick = 0
     var body: some View {
         NavigationView {
             ScrollView {
@@ -28,6 +29,7 @@ struct SearchPanel: View {
             Picker("搜索模式", selection: Binding(get: { store.current?.options.searchMode ?? .off }, set: { next in
                 if next == .automatic && store.provider?.options.supportsTools != true {
                     autoRejectedNotice = true
+                    rejectionTick += 1
                 } else {
                     autoRejectedNotice = false
                     store.setSearchMode(next)
@@ -36,7 +38,7 @@ struct SearchPanel: View {
                 Text("关闭").tag(SearchMode.off)
                 Text("自动搜索").tag(SearchMode.automatic).disabled(store.provider?.options.supportsTools != true)
                 Text("每次搜索").tag(SearchMode.always)
-            }.pickerStyle(SegmentedPickerStyle()).disabled(store.isGenerating).accessibilityIdentifier("search-mode-picker")
+            }.pickerStyle(SegmentedPickerStyle()).id(rejectionTick).disabled(store.isGenerating).accessibilityIdentifier("search-mode-picker")
             Text("每次消息都搜索：发送前执行真实搜索，再把带链接的参考资料交给当前模型。").font(.caption).foregroundColor(.secondary)
             if store.provider?.options.supportsTools != true {
                 Text("当前模型不支持自动工具搜索；可选择每次搜索。客户端预搜索不会伪装成模型主动调用工具。")

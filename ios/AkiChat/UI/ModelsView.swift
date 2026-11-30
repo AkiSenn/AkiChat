@@ -68,7 +68,7 @@ struct ModelsView: View {
                 }
                 Text("未知能力保持未声明，不推断图片、思考或工具支持。长按模型可覆盖能力、排序与提示词。").font(.caption).foregroundColor(.secondary)
             }.padding(18)
-        }.background(Theme.background).navigationTitle(title)
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle(title)
             .sheet(item: $editing) { ModelEditor(model: $0, providerID: providerID).environmentObject(store).applyAppAppearance(store.settings.appearance) }
             .alert(item: $deleting) { model in
                 Alert(title: Text("删除自定义模型？"), message: Text(model.id), primaryButton: .destructive(Text("删除")) { store.deleteModel(model.id, providerID: providerID) }, secondaryButton: .cancel(Text("取消")))
@@ -99,7 +99,7 @@ struct ModelEditor: View {
                     promptCard
                     if !error.isEmpty { Text(error).foregroundColor(.red) }
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("编辑模型").navigationBarTitleDisplayMode(.inline)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("编辑模型").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: Button("取消") { presentation.wrappedValue.dismiss() }, trailing: Button("保存", action: save))
         }.navigationViewStyle(StackNavigationViewStyle())
     }
@@ -146,7 +146,7 @@ struct ModelEditor: View {
     private var promptCard: some View {
         Card {
             Text("模型级 System Prompt").font(.headline)
-            TextEditor(text: $model.systemPrompt).frame(height: 100)
+            TextEditor(text: $model.systemPrompt).frame(height: 100).roundedInputStyle()
             PresetSelection(selected: $model.presetIDs, presets: store.settings.options.presets)
             if !model.effort.isEmpty { Text("服务端推理强度：" + model.effort.joined(separator: ", ")).font(.caption) }
             Text("原始协议元数据").font(.caption)
@@ -154,6 +154,7 @@ struct ModelEditor: View {
         }
     }
     private func save() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         model.id = model.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.id.isEmpty, model.id.count <= 256 else { error = "请输入有效模型 ID"; return }
         if model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model.name = model.id }
@@ -182,8 +183,16 @@ private struct OptionalNumberField: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundColor(.secondary)
             NumberPadTextField(placeholder: title, text: $text, onCommit: commit).frame(height: 22).roundedInputStyle()
+                .onChange(of: text) { new in
+                    let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty { value = nil }
+                    else if let number = Int(trimmed) { value = min(range.upperBound, max(range.lowerBound, number)) }
+                }
         }.onAppear { text = value.map(String.init) ?? "" }
-            .onChange(of: value) { text = $0.map(String.init) ?? "" }
+            .onChange(of: value) { next in
+                let formatted = next.map(String.init) ?? ""
+                if text.trimmingCharacters(in: .whitespacesAndNewlines) != formatted { text = formatted }
+            }
             .onDisappear(perform: commit)
     }
     private func commit() {

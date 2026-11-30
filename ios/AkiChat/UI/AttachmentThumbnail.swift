@@ -11,9 +11,14 @@ final class ThumbnailLoader: ObservableObject {
     private var request = UUID()
     func release() { request = UUID(); image = nil }
     func load(_ attachment: Attachment, maxPixel: Int) {
+        let key = "\(attachment.id.uuidString)-\(attachment.jpeg.count)-\(maxPixel)" as NSString
+        if let cached = Self.cache.object(forKey: key) {
+            request = UUID()
+            if image !== cached { image = cached }
+            return
+        }
         let token = UUID(); request = token
         Self.queue.async { [weak self] in
-            let key = "\(attachment.id)-\(attachment.jpeg.hashValue)-\(maxPixel)" as NSString
             var image = Self.cache.object(forKey: key)
             if image == nil, let source = CGImageSourceCreateWithData(attachment.jpeg as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: maxPixel] as CFDictionary) {

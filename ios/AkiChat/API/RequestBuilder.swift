@@ -50,7 +50,7 @@ enum Endpoint {
         }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }
-        guard parts.allSatisfy({ !$0.isEmpty && $0.count <= 3 && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return false }
+        guard parts.allSatisfy({ !$0.isEmpty && $0.count <= 3 && !($0.count > 1 && $0.first == "0") && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return false }
         let octets = parts.compactMap { UInt8($0) }
         guard octets.count == 4 else { return false }
         return octets[0] == 10 ||

@@ -22,10 +22,13 @@ enum ModelDiscovery {
             model.effort = row["reasoning_efforts"] as? [String] ?? (row["effort"] as? [String: Any])?["supported_levels"] as? [String] ?? []
             let caps = row["api_capabilities"] as? [String: Any] ?? [:]
             let chatCaps = caps["chat_completions"] as? [String: Any] ?? caps
+            let hasInputModalities = row["input_modalities"] is [String]
+            let fixedEffort = (row["reasoning_fixed_effort"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let inferredThinking = !model.effort.isEmpty || !fixedEffort.isEmpty || (row["reasoning_can_disable"] as? Bool == true) || (row["always_reasoning"] as? Bool == true)
             model.discovered.vision = row["supports_vision"] as? Bool ?? (row["capabilities"] as? [String: Any])?["vision"] as? Bool ??
-                (row["input_modalities"] == nil ? nil : model.inputModalities.contains("image"))
+                (hasInputModalities ? model.inputModalities.contains("image") : nil)
             model.discovered.thinking = row["supports_reasoning"] as? Bool ?? (row["capabilities"] as? [String: Any])?["reasoning"] as? Bool ??
-                (model.effort.isEmpty && row["reasoning_fixed_effort"] == nil && row["reasoning_can_disable"] == nil && row["always_reasoning"] as? Bool != true ? nil : true)
+                (inferredThinking ? true : nil)
             model.discovered.tools = row["supports_tool_calls"] as? Bool ?? (row["capabilities"] as? [String: Any])?["tool_calls"] as? Bool ?? row["supports_tools"] as? Bool ?? (row["capabilities"] as? [String: Any])?["tools"] as? Bool ??
                 chatCaps["function_calling"] as? Bool ?? chatCaps["tools"] as? Bool
             model.discovered.streaming = chatCaps["streaming"] as? Bool

@@ -18,7 +18,7 @@ private final class CharacterAvatarLoader: ObservableObject {
     private var request = UUID()
     func load(_ identity: CharacterIdentity) {
         guard let data = identity.avatar else { request = UUID(); image = nil; return }
-        let key = "\(identity.id.uuidString)-\(data.count)-\(data.hashValue)" as NSString
+        let key = "\(identity.id.uuidString)-\(data.count)" as NSString
         if let cached = Self.cache.object(forKey: key) { request = UUID(); image = cached; return }
         let token = UUID(); request = token
         Self.queue.async { [weak self] in
@@ -93,7 +93,7 @@ struct CharactersView: View {
                         .contextMenu { Button("删除角色") { deleting = card } }
                     }
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("角色库")
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("角色库")
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle())
             .sheet(item: $sheet, onDismiss: { pickerClosed = true; showPending() }) { value in
@@ -114,7 +114,11 @@ struct CharactersView: View {
             }
             .alert(item: $deleting) { card in Alert(title: Text("删除“\(card.fields.name)”？"), message: Text("只从角色库移除。已有会话、设定快照和原始 PNG 资源会保留。"), primaryButton: .destructive(Text("删除")) { store.deleteCharacter(card.id) }, secondaryButton: .cancel(Text("取消"))) }
     }
-    private func showPending() { if pickerClosed, let value = pending { pending = nil; sheet = .preview(value) } }
+    private func showPending() {
+        guard pickerClosed, let value = pending else { return }
+        pending = nil
+        DispatchQueue.main.async { sheet = .preview(value) }
+    }
     private func finish() { if let action = onStarted { action() } else { presentation.wrappedValue.dismiss() } }
 }
 
@@ -156,7 +160,7 @@ private struct CharacterImportPreview: View {
                         }
                     }.frame(minHeight: 44).disabled(saving).accessibilityIdentifier("confirm-character-import")
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("导入预览").navigationBarTitleDisplayMode(.inline)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("导入预览").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: Button("取消", action: onClose).disabled(saving))
         }.navigationViewStyle(StackNavigationViewStyle())
     }
@@ -185,7 +189,7 @@ struct CharacterDetail: View {
                 if !error.isEmpty { Text(error).foregroundColor(.red) }
                 Button("删除角色") { deleting = true }.foregroundColor(.red).frame(minHeight: 44)
             }.padding(18)
-        }.background(Theme.background).navigationTitle("角色详情").navigationBarTitleDisplayMode(.inline)
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("角色详情").navigationBarTitleDisplayMode(.inline)
             .onAppear(perform: initializeSelection)
             .onChange(of: providerID, perform: selectDefaultModel)
             .alert(isPresented: $deleting) { deletionAlert }

@@ -23,8 +23,8 @@ final class ChatPresentation: ObservableObject {
         reconcile(messages)
     }
     func receive(_ messages: [Message]) {
-        if messages.count == ids.count, let last = messages.last, last.id == ids.last {
-            cells[last.id]?.update(last)
+        if messages.count == ids.count, let last = messages.last, last.id == ids.last, let cell = cells[last.id] {
+            cell.update(last)
         } else { reconcile(messages) }
     }
     func reconcile(_ messages: [Message]) {

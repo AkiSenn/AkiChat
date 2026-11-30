@@ -6,7 +6,8 @@ struct ChatView: View {
     @State private var sheet: ChatSheet?
     @State private var editedText = ""
     @State private var showDrawer = false
-    @State private var drawerDrag: CGFloat = 0
+    @GestureState private var drawerDrag: CGFloat = 0
+    @State private var canPresentNoticeAlert = true
     private enum ChatSheet: Identifiable {
         case settings, providers, models, photos, advanced, thinking, search, characters, roleInfo(CharacterRecord), edit(Message)
         var id: String {
@@ -25,61 +26,70 @@ struct ChatView: View {
         }
     }
     var body: some View {
-        ZStack(alignment: .leading) {
-            VStack(spacing: 0) {
-                header
-                Divider().opacity(0.3)
-                ZStack(alignment: .leading) {
-                    messageList
-                    if !showDrawer {
-                        Color.clear.frame(width: 14).contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 20).onEnded { value in
-                                    if value.translation.width > 48 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
-                                        openDrawer()
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                VStack(spacing: 0) {
+                    header
+                    Divider().opacity(0.3)
+                    ZStack(alignment: .leading) {
+                        messageList
+                        if !showDrawer {
+                            Color.clear.frame(width: 16).contentShape(Rectangle())
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 20).onEnded { value in
+                                        if value.translation.width > 48 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                                            openDrawer()
+                                        }
                                     }
-                                }
+                                )
+                        }
+                    }
+                    ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
+                }
+                if showDrawer {
+                    Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
+                        .onTapGesture { closeDrawer() }
+                        .zIndex(1)
+                        .transition(.opacity)
+                    ZStack(alignment: .leading) {
+                        ConversationsView(onSelect: { closeDrawer() },
+                                          onSettings: { showDrawer = false; sheet = .settings },
+                                          onCharacters: { showDrawer = false; sheet = .characters })
+                            .environmentObject(store)
+                            .frame(width: min(350, geo.size.width * 0.86))
+                            .background(Theme.drawerBackground)
+                            .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
+                            .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
+                            .offset(x: min(0, drawerDrag))
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 24)
+                                    .updating($drawerDrag) { value, state, _ in
+                                        if value.translation.width < 0 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
+                                            state = value.translation.width
+                                        }
+                                    }
+                                    .onEnded { value in
+                                        if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
+                                            closeDrawer()
+                                        }
+                                    }
                             )
                     }
-                }
-                ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
-            }
-            if showDrawer {
-                Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
-                    .onTapGesture { closeDrawer() }
-                    .zIndex(1)
-                    .transition(.opacity)
-                ConversationsView(onSelect: { closeDrawer() },
-                                  onSettings: { showDrawer = false; drawerDrag = 0; sheet = .settings },
-                                  onCharacters: { showDrawer = false; drawerDrag = 0; sheet = .characters })
-                    .environmentObject(store)
-                    .frame(width: min(350, UIScreen.main.bounds.width * 0.86))
-                    .background(Theme.drawerBackground)
-                    .overlay(Rectangle().fill(Theme.hairline).frame(width: 0.75), alignment: .trailing)
-                    .shadow(color: Color.black.opacity(0.32), radius: 16, x: 4, y: 0)
-                    .offset(x: min(0, drawerDrag))
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 24).onChanged { value in
-                            if value.translation.width < 0 && abs(value.translation.width) > abs(value.translation.height) * 1.2 {
-                                drawerDrag = value.translation.width
-                            }
-                        }.onEnded { value in
-                            if value.translation.width < -70 || value.predictedEndTranslation.width < -140 {
-                                closeDrawer()
-                            } else {
-                                withAnimation(.easeOut(duration: 0.2)) { drawerDrag = 0 }
-                            }
-                        }
-                    )
                     .zIndex(2)
-                    .transition(.opacity)
+                    .transition(.move(edge: .leading))
+                }
             }
         }
         .background(Theme.background.edgesIgnoringSafeArea(.all))
-        .sheet(item: $sheet) { destination in
+        .sheet(item: $sheet, onDismiss: {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { canPresentNoticeAlert = true }
+        }) { destination in
             sheetContent(destination).applyAppAppearance(store.settings.appearance)
         }
-        .alert(isPresented: Binding(get: { store.notice != nil && sheet == nil }, set: { if !$0 { store.notice = nil } })) {
+        .onChange(of: sheet == nil) { isNil in
+            if !isNil { canPresentNoticeAlert = false }
+        }
+        .alert(isPresented: Binding(get: { store.notice != nil && sheet == nil && !showDrawer && canPresentNoticeAlert }, set: { if !$0 { store.notice = nil } })) {
             Alert(title: Text("AkiChat"), message: Text(store.notice ?? ""), dismissButton: .default(Text("好")))
         }
     }
@@ -104,7 +114,7 @@ struct ChatView: View {
                         CharacterInformation(card: card)
                         Text("当前角色对话用户称呼：\(CharacterPrompt.userName(store.settings))（可在“应用设置”中修改）。").font(.caption).foregroundColor(.secondary)
                     }.padding(18)
-                }.background(Theme.background).navigationTitle("当前角色设定").navigationBarTitleDisplayMode(.inline)
+                }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("当前角色设定").navigationBarTitleDisplayMode(.inline)
                     .navigationBarItems(trailing: Button("完成") { sheet = nil })
             }.navigationViewStyle(StackNavigationViewStyle())
         case .photos:
@@ -120,13 +130,11 @@ struct ChatView: View {
     }
     private func openDrawer() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        drawerDrag = 0
-        withAnimation(.easeOut(duration: 0.2)) { showDrawer = true }
+        withAnimation(.easeOut(duration: 0.22)) { showDrawer = true }
     }
     private func closeDrawer() {
         withAnimation(.easeOut(duration: 0.2)) {
             showDrawer = false
-            drawerDrag = 0
         }
     }
     private func openPanel(_ destination: ChatSheet) {
@@ -135,15 +143,19 @@ struct ChatView: View {
     }
     private func editSheet(_ message: Message) -> some View {
         NavigationView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("发送后将替换该消息及其后续回答。图片会保留。").font(.footnote).foregroundColor(.secondary)
-                    TextEditor(text: $editedText).padding(8).background(Theme.card).cornerRadius(12)
-                    Button("编辑并重新发送") {
-                        store.editAndResend(message.id, text: editedText); sheet = nil
-                    }.disabled(editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.images.isEmpty)
-                }.padding().navigationTitle("编辑消息")
+            VStack(alignment: .leading, spacing: 16) {
+                Text("发送后将替换该消息及其后续回答。图片会保留。").font(.footnote).foregroundColor(.secondary)
+                TextEditor(text: $editedText).roundedInputStyle()
+                Button {
+                    store.editAndResend(message.id, text: editedText); sheet = nil
+                } label: {
+                    Text("编辑并重新发送").fontWeight(.semibold).frame(maxWidth: .infinity).padding(14)
+                        .foregroundColor(.white).background(Theme.accent).cornerRadius(14)
+                }.disabled(editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.images.isEmpty)
+            }.padding().background(Theme.background.edgesIgnoringSafeArea(.all))
+                .navigationTitle("编辑消息").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("取消") { sheet = nil })
-            }.navigationViewStyle(StackNavigationViewStyle())
+        }.navigationViewStyle(StackNavigationViewStyle())
     }
     private var header: some View {
         HStack(spacing: 12) {
@@ -176,7 +188,8 @@ struct ChatView: View {
                          onEdit: { editedText = $0.content; sheet = .edit($0) },
                          welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) },
                          greetingID: store.current?.character?.greetingMessageID,
-                         thinkingExpected: ThinkingPolicy.active(store.provider, store.current))
+                         thinkingExpected: ThinkingPolicy.active(store.provider, store.current),
+                         isGenerating: store.isGenerating)
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 18) {

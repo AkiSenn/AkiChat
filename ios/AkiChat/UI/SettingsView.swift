@@ -38,7 +38,7 @@ struct SettingsView: View {
                         TextField("角色对话中的用户称呼（默认：旅行者）", text: Binding(get: { store.settings.options.roleplayUserName ?? "" }, set: { store.updateGlobalOption(\.roleplayUserName, Optional(String($0.prefix(60)))) })).roundedInputStyle()
                         Text("仅用于角色卡 {{user}} 变量，不改变普通聊天。").font(.caption).foregroundColor(.secondary)
                         Text("应用默认 System Prompt").font(.caption).foregroundColor(.secondary)
-                        TextEditor(text: setting(\.systemPrompt)).frame(height: 110).padding(6).overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))
+                        TextEditor(text: setting(\.systemPrompt)).frame(height: 110).roundedInputStyle()
                         Text("上下文与输出预算按会话配置。普通请求省略思考历史；DeepSeek 工具请求保留原始轮次的思考字段。").font(.caption).foregroundColor(.secondary)
                         Toggle("流式响应", isOn: setting(\.streaming))
                     }
@@ -48,9 +48,9 @@ struct SettingsView: View {
                         Slider(value: setting(\.temperature), in: 0...2, step: 0.05)
                         Text(String(format: "Top P %.2f", store.settings.topP))
                         Slider(value: setting(\.topP), in: 0.05...1, step: 0.05)
-                        if store.provider?.kind == .deepSeek && store.thinking {
+                        if store.provider?.kind == .deepSeek && ThinkingPolicy.active(store.provider, store.current) {
                             Text("当前会话开启了 DeepSeek 深度思考，请求会自动忽略 Temperature（Top P 最低 0.95）；此处仍可调整其他服务商的默认采样值。").font(.caption).foregroundColor(.orange)
-                        } else if store.provider?.kind == .deepSeek && !store.thinking && store.provider?.modelID == "deepseek-flash" {
+                        } else if store.provider?.kind == .deepSeek && !ThinkingPolicy.active(store.provider, store.current) && store.provider?.modelID == "deepseek-flash" {
                             Text("当前 DeepSeek Flash 非思考模式不会发送 Top P；此处仍可调整其他服务商的默认采样值。").font(.caption).foregroundColor(.orange)
                         }
                         Text("输出预算在会话控制台中设置；不同模型使用各自的能力上限。").font(.caption).foregroundColor(.secondary)
@@ -74,7 +74,7 @@ struct SettingsView: View {
                         Link("项目源码", destination: URL(string: "https://github.com/AkiSenn/akichat")!)
                     }
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle())
             .alert(item: $deletion) { kind in

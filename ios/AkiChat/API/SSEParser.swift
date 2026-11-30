@@ -53,7 +53,13 @@ struct SSEParser {
         line.removeAll(keepingCapacity: true)
         if !started { started = true; if text.hasPrefix("\u{feff}") { text.removeFirst() } }
         if text.isEmpty {
-            if !eventLines.isEmpty { events.append(eventLines.joined(separator: "\n")); eventLines.removeAll(keepingCapacity: true) }
+            if !eventLines.isEmpty {
+                let payload = eventLines.joined(separator: "\n")
+                if !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    events.append(payload)
+                }
+                eventLines.removeAll(keepingCapacity: true)
+            }
             eventBytes = 0
         } else if text.hasPrefix("data:") || text == "data" {
             var value = text == "data" ? "" : String(text.dropFirst(5))
@@ -85,7 +91,24 @@ struct ChatEnvelope: Decodable {
         var message: Part?
         var finish_reason: String?
     }
-    struct Failure: Decodable { var message: String?; var type: String?; var code: String? }
+    struct Failure: Decodable {
+        var message: String?
+        var type: String?
+        var code: String?
+        private enum CodingKeys: String, CodingKey { case message, type, code }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            message = try container.decodeIfPresent(String.self, forKey: .message)
+            type = try container.decodeIfPresent(String.self, forKey: .type)
+            if let text = try? container.decodeIfPresent(String.self, forKey: .code) {
+                code = text
+            } else if let number = try? container.decodeIfPresent(Int.self, forKey: .code) {
+                code = String(number)
+            } else {
+                code = nil
+            }
+        }
+    }
     var choices: [Choice]?
     var usage: TokenUsage?
     var error: Failure?

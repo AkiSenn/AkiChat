@@ -17,7 +17,7 @@ struct AdvancedConversationView: View {
                     imageCard
                     prefixCard
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("会话控制台").navigationBarTitleDisplayMode(.inline)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("会话控制台").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(trailing: Button("完成") { presentation.wrappedValue.dismiss() })
         }.navigationViewStyle(StackNavigationViewStyle()).accessibilityIdentifier("conversation-settings")
     }
@@ -46,12 +46,22 @@ struct AdvancedConversationView: View {
             Text("整理历史会额外调用模型并产生费用；联网授权独立在联网面板管理。").font(.caption).foregroundColor(.secondary)
             Toggle("允许自动生成摘要", isOn: Binding(get: { store.current?.options.context.autoCompress ?? false }, set: { enabled in
                 store.updateConversationOption(\.context.autoCompress, enabled)
-                if !enabled { store.updateConversationOption(\.context.strategy, ContextStrategy.window) }
+                if !enabled && store.current?.options.context.strategy == .summary {
+                    store.updateConversationOption(\.context.strategy, ContextStrategy.window)
+                }
             }))
             Text("触发阈值 \(Int((store.current?.options.context.threshold ?? 0.75) * 100))%").font(.subheadline)
             Slider(value: option(\.context.threshold), in: 0.5...0.9, step: 0.05)
             LabeledMenuRow("摘要服务商") {
-                Picker("摘要服务商 / 默认模型", selection: option(\.context.summaryProviderID)) {
+                Picker("摘要服务商 / 默认模型", selection: Binding(
+                    get: { store.current?.options.context.summaryProviderID },
+                    set: { next in
+                        if store.current?.options.context.summaryProviderID != next {
+                            store.updateConversationOption(\.context.summaryProviderID, next)
+                            store.updateConversationOption(\.context.summaryModelID, nil)
+                        }
+                    }
+                )) {
                     Text("跟随当前模型").tag(nil as UUID?)
                     ForEach(store.providers) { Text($0.name + " / " + $0.displayName).tag(Optional($0.id)) }
                 }
@@ -90,7 +100,7 @@ struct AdvancedConversationView: View {
         Card {
             Label("会话 System Prompt", systemImage: "text.alignleft").font(.headline)
             if store.provider?.options.supportsSystem == false { Text("当前模型关闭了 System Prompt 能力，本次不会发送此字段。").font(.caption).foregroundColor(.orange) }
-            TextEditor(text: option(\.systemPrompt)).frame(height: 100)
+            TextEditor(text: option(\.systemPrompt)).frame(height: 100).roundedInputStyle()
             PresetSelection(selected: option(\.presetIDs), presets: store.settings.options.presets)
             NavigationLink("管理提示词预设", destination: PromptLibraryView().environmentObject(store)).frame(minHeight: 44)
             DisclosureGroup("预览本次有效 System Prompt") { NativeRichText(text: store.effectivePrompt.isEmpty ? "未启用或为空" : store.effectivePrompt, size: 13) }
@@ -128,8 +138,8 @@ struct AdvancedConversationView: View {
                 Toggle("启用输出前缀补全", isOn: Binding(get: { store.current?.options.prefixEnabled ?? false }, set: { enabled in
                     store.updateConversationOption(\.prefixEnabled, enabled)
                     if enabled { store.updateConversationOption(\.toolsEnabled, false); store.setSearchMode(.off) }
-                }))
-                TextEditor(text: option(\.assistantPrefix)).frame(height: 80)
+                })).disabled(store.isGenerating)
+                TextEditor(text: option(\.assistantPrefix)).frame(height: 80).roundedInputStyle()
                 Text("使用 /beta，并在最后一条 assistant 消息设置 prefix:true。前缀不是 System Prompt，本版与工具调用互斥。").font(.caption).foregroundColor(.secondary)
             } else { Text("当前模型未启用 DeepSeek Prefix Beta 能力。").font(.caption).foregroundColor(.secondary) }
         }

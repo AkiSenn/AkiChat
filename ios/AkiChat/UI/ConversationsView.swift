@@ -29,7 +29,8 @@ struct ConversationsView: View {
         c.messages.last(where: { $0.role != .tool && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? "一个新的开始"
     }
     var body: some View {
-        NavigationView {
+        let rows = filtered
+        return NavigationView {
             ScrollView {
                 LazyVStack(spacing: 14) {
                     NoticeBanner()
@@ -49,7 +50,7 @@ struct ConversationsView: View {
                         }.buttonStyle(PlainButtonStyle()).foregroundColor(Theme.accent)
                             .accessibilityIdentifier("character-library")
                     }
-                    ForEach(filtered) { c in
+                    ForEach(rows) { c in
                         Button { store.selectConversation(c.id); close() } label: {
                             Card {
                                 HStack(alignment: .top) {
@@ -69,12 +70,22 @@ struct ConversationsView: View {
                             Button { deleting = c } label: { Label("删除", systemImage: "trash") }
                         }
                     }
-                    if filtered.isEmpty { Text("没有匹配的会话").foregroundColor(.secondary).padding(40) }
+                    if rows.isEmpty { Text("没有匹配的会话").foregroundColor(.secondary).padding(40) }
                     Text("长按会话可重命名、导出或删除").font(.caption).foregroundColor(.secondary)
                     if let onSettings = onSettings { Button(action: onSettings) { Label("应用设置", systemImage: "gearshape").frame(minHeight: 44) } }
                 }.padding(18)
-            }.background(Theme.drawerBackground).navigationTitle("对话空间")
-                .navigationBarItems(leading: HStack { Button("完成") { close() }; Button("导入") { importing = true } }, trailing: Button {
+            }.background(Theme.drawerBackground.edgesIgnoringSafeArea(.all))
+                .navigationTitle("对话空间").navigationBarTitleDisplayMode(.inline)
+                .navigationBarItems(leading: HStack(spacing: 12) {
+                    Button("完成") { close() }
+                    Button("导入") { importing = true }
+                        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                            do {
+                                let url = try result.get()
+                                store.importArchive(from: url)
+                            } catch { store.notice = error.localizedDescription }
+                        }
+                }, trailing: Button {
                     store.newConversation(); close()
                 } label: { Image(systemName: "plus") })
         }.navigationViewStyle(StackNavigationViewStyle())
@@ -90,12 +101,6 @@ struct ConversationsView: View {
                     }
                 }.applyAppAppearance(store.settings.appearance)
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                do {
-                    let url = try result.get()
-                    store.importArchive(from: url)
-                } catch { store.notice = error.localizedDescription }
-            }
     }
     private func close() { if let onSelect = onSelect { onSelect() } else { presentation.wrappedValue.dismiss() } }
     private func renameEditor(_ c: Conversation) -> some View {
@@ -103,8 +108,11 @@ struct ConversationsView: View {
             VStack(spacing: 20) {
                 TextField("会话名称", text: $title).roundedInputStyle()
                 Button("保存") { store.rename(c.id, title: title); sheet = nil }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Spacer()
-            }.padding().navigationTitle("重命名").navigationBarItems(trailing: Button("取消") { sheet = nil })
+            }.padding().background(Theme.background.edgesIgnoringSafeArea(.all))
+                .navigationTitle("重命名").navigationBarTitleDisplayMode(.inline)
+                .navigationBarItems(trailing: Button("取消") { sheet = nil })
         }.navigationViewStyle(StackNavigationViewStyle())
     }
     private func export(_ c: Conversation, json: Bool) {

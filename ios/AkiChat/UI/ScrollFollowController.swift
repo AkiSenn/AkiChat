@@ -33,10 +33,20 @@ final class ScrollFollowController: NSObject, ObservableObject {
         if following != bottom { following = bottom }
     }
     @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
-        if gesture.state == .began { pause() }
-        if gesture.state == .ended || gesture.state == .cancelled, let view = scroll {
-            // Positive y-velocity means finger swiped down to read older history upward; do not snap back.
-            if gesture.velocity(in: view).y <= 40 { userScrolled(view); schedule() }
+        guard let view = scroll else { return }
+        let scrollable = view.contentSize.height + view.adjustedContentInset.top + view.adjustedContentInset.bottom > view.bounds.height + 8
+        if gesture.state == .began {
+            if scrollable { pause() }
+            return
+        }
+        if gesture.state == .ended || gesture.state == .cancelled {
+            let atBottom = Self.nearBottom(offset: view.contentOffset.y, content: view.contentSize.height, viewport: view.bounds.height, bottomInset: view.adjustedContentInset.bottom)
+            if !scrollable || atBottom {
+                resume()
+            } else if gesture.velocity(in: view).y <= 40 {
+                // Positive y-velocity means finger swiped down to read older history upward; do not snap back.
+                userScrolled(view); schedule()
+            }
         }
     }
     func schedule() {
@@ -50,7 +60,7 @@ final class ScrollFollowController: NSObject, ObservableObject {
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
-    deinit { pending?.cancel() }
+    deinit { detach() }
 }
 
 struct ScrollMetricsReader: UIViewRepresentable {

@@ -106,14 +106,17 @@ enum ContextManager {
         while groups.count > 1 && cost(groups) + output > budget { groups.removeFirst() }
         guard cost(groups) + output <= budget else { throw AppError.validation("当前消息、提示词或工具结果已超过上下文预算，请减少附件/消息长度或提高预算。") }
         let thresholdTokens = Int(Double(budget) * min(0.9, max(0.5, options.threshold)))
-        let needsCompression = options.autoCompress && strategy != .window && fullCount > keep && cost(uncoveredBeforeWindow) + output >= thresholdTokens
+        let allGroups = turns(conversation.messages, tools: tools)
+        let coveredIDs = Set(conversation.activeSummary?.coveredMessageIDs ?? [])
+        let hasPendingCompression = fullCount > keep && allGroups.dropLast(keep).contains { group in !group.allSatisfy { coveredIDs.contains($0.id) } }
+        let needsCompression = options.autoCompress && strategy != .window && strategy != .full && hasPendingCompression && cost(uncoveredBeforeWindow) + output >= thresholdTokens
         return ContextPlan(messages: CharacterPrompt.greeting(in: conversation, groups: groups) + groups.flatMap { $0 }, summary: summary, estimatedTokens: cost(groups), fullEstimate: fullEstimate,
             totalBudget: budget, outputBudget: output, omittedTurns: fullCount - groups.count,
             needsCompression: needsCompression)
     }
     static func shouldCompress(provider: Provider, conversation: Conversation, settings: AppSettings, tools: Bool) -> Bool {
         let options = conversation.options.context
-        guard options.autoCompress, options.strategy != .window else { return false }
+        guard options.autoCompress, options.strategy != .window, options.strategy != .full else { return false }
         let groups = turns(conversation.messages, tools: tools)
         let keep = max(1, options.recentTurns) + (groups.last?.last?.role == .user ? 1 : 0)
         guard groups.count > keep else { return false }
@@ -121,6 +124,7 @@ enum ContextManager {
         let prompt = PromptResolver.effective(provider: provider, conversation: conversation, settings: settings)
         let overhead = ((provider.options.supportsSystem || conversation.character != nil) ? estimate(prompt) : 0) + (tools ? 900 : 0) + 64 + (conversation.character == nil ? 0 : estimate(CharacterPrompt.post(conversation, settings: settings)) + 64)
         let covered = Set(conversation.activeSummary?.coveredMessageIDs ?? [])
+        guard groups.dropLast(keep).contains(where: { group in !group.allSatisfy { covered.contains($0.id) } }) else { return false }
         let uncovered = groups.filter { group in !group.allSatisfy { covered.contains($0.id) } }
         let reasoning = tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)
         let summaryCost = conversation.activeSummary.map { estimate($0.text) } ?? 0
@@ -139,20 +143,24 @@ enum ContextManager {
         let budget = max(512, provider.options.contextWindow - min(4096, provider.options.outputLimit) - 1024)
         var selected: [[Message]] = []
         var count = previous.map { estimate($0.text) } ?? 0
-        for group in pending {
-            let extra = estimate(group, reasoning: false)
+        let greetingMessages = CharacterPrompt.greeting(in: conversation, groups: pending).filter { !covered.contains($0.id) }
+        var includeGreeting = false
+        for (idx, group) in pending.enumerated() {
+            let extra = estimate(group, reasoning: false) + (idx == 0 && !greetingMessages.isEmpty ? estimate(greetingMessages, reasoning: false) : 0)
             if count + extra > budget { break }
+            if idx == 0 && !greetingMessages.isEmpty { includeGreeting = true }
             selected.append(group); count += extra
         }
         guard !selected.isEmpty else { throw AppError.validation("没有新的可压缩历史，或最早一轮超过摘要模型预算。请指定更大上下文的摘要模型。") }
-        let body = selected.flatMap { $0 }.map { message in
+        let selectedMessages = (includeGreeting ? greetingMessages : []) + selected.flatMap { $0 }
+        let body = selectedMessages.map { message in
             var text = "\(message.role.rawValue): \(message.content)"
             if !message.images.isEmpty { text += " [\(message.images.count) 张历史图片，图像未附加到摘要请求]" }
             if let calls = message.toolCalls { text += "\n工具: " + calls.map { $0.function.name + " " + $0.function.arguments }.joined(separator: "\n") }
             return text
         }.joined(separator: "\n\n")
         var seen = Set<UUID>()
-        let allCovered = (previousIDs + selected.flatMap { $0 }.map(\.id)).filter { seen.insert($0).inserted }
+        let allCovered = (previousIDs + selectedMessages.map(\.id)).filter { seen.insert($0).inserted }
         return CompressionInput(text: "既有摘要（如有）：\n\(previous?.text ?? "无")\n\n新增历史资料：\n\(body)", coveredMessageIDs: allCovered)
     }
 }

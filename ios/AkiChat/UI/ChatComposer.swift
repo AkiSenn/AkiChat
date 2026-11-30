@@ -29,7 +29,10 @@ struct ChatComposer: View {
                                 ZStack(alignment: .topTrailing) {
                                     AttachmentThumbnail(attachment: attachment, maxPixel: 160).frame(width: 60, height: 60).clipped().cornerRadius(10)
                                     Button { store.removeImage(attachment.id) } label: {
-                                        Image(systemName: "xmark.circle.fill").foregroundColor(.white).background(Color.black.opacity(0.55)).clipShape(Circle())
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 18))
+                                            .foregroundColor(.white).background(Color.black.opacity(0.6)).clipShape(Circle())
+                                            .frame(width: 30, height: 30).contentShape(Rectangle())
                                     }.accessibilityLabel("移除图片")
                                 }
                             }
@@ -66,13 +69,13 @@ struct ChatComposer: View {
                     Button { onPhotos() } label: {
                         Image(systemName: "photo")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(store.provider?.supportsVision == true && !store.isGenerating ? Theme.accent : Color.secondary.opacity(0.45))
+                            .foregroundColor(store.provider?.supportsVision == true && !store.isGenerating && draft.images.count < 4 ? Theme.accent : Color.secondary.opacity(0.45))
                             .frame(width: 40, height: 36).contentShape(Rectangle())
                     }
                     .frame(minHeight: 40)
-                    .disabled(store.isGenerating || store.provider?.supportsVision != true)
+                    .disabled(store.isGenerating || store.provider?.supportsVision != true || draft.images.count >= 4)
                     .accessibilityLabel("从相册添加图片")
-                    .accessibilityHint(store.provider?.supportsVision == true ? "最多四张" : "当前模型不支持图片，请切换模型")
+                    .accessibilityHint(store.provider?.supportsVision == true ? (draft.images.count >= 4 ? "已达到最多四张图片上限" : "最多四张") : "当前模型不支持图片，请切换模型")
                     featureButton(thinkingLabel, symbol: "sparkles", active: thinkingActive, id: "thinking-button", action: onThinking)
                     featureButton(store.current?.options.searchMode == .always ? "每次搜索" : "联网", symbol: "globe", active: searchActive, id: "search-button", action: onSearch)
                     Spacer(minLength: 4)
@@ -109,7 +112,7 @@ struct ChatComposer: View {
                 .foregroundColor(active ? Theme.accent : .secondary)
                 .background(active ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.04))
                 .cornerRadius(14)
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? Theme.accent.opacity(0.28) : Color.clear, lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? Theme.accent.opacity(0.28) : Theme.hairline, lineWidth: 0.5))
         }.frame(minHeight: 40).accessibilityIdentifier(id).accessibilityValue(active ? "已开启" : "已关闭")
     }
     private var thinkingActive: Bool { ThinkingPolicy.active(store.provider, store.current) }

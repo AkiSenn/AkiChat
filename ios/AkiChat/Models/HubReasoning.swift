@@ -11,7 +11,7 @@ enum HubReasoning {
     static func levels(_ provider: Provider) -> [String] {
         var seen = Set<String>()
         return (provider.options.workBuddy?.reasoningEfforts ?? []).compactMap { clean($0) }
-            .filter { $0 != "none" && seen.insert($0).inserted }
+            .filter { $0 != "none" && $0 != "default" && seen.insert($0).inserted }
     }
     static func canDisable(_ provider: Provider) -> Bool {
         let hub = provider.options.workBuddy

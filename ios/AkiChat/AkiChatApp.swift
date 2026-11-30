@@ -10,6 +10,7 @@ struct AkiChatApp: App {
         UINavigationBar.appearance().standardAppearance = appearance
         UINavigationBar.appearance().compactAppearance = appearance
         UINavigationBar.appearance().scrollEdgeAppearance = appearance
+        UITextView.appearance().backgroundColor = .clear
     }
     var body: some Scene {
         WindowGroup {

@@ -108,7 +108,7 @@ struct ModelRecord: Codable, Identifiable, Equatable {
         if result.kind == .workBuddy {
             var hub = options.workBuddy ?? WorkBuddyOptions()
             hub.reasoningEfforts = effectiveLevels
-            hub.defaultEffort = raw["reasoning_default_effort"] as? String
+            hub.defaultEffort = raw["reasoning_default_effort"] as? String ?? effortInfo["default_level"] as? String
             hub.canDisableThinking = effectiveCanDisable
             hub.fixedEffort = raw["reasoning_fixed_effort"] as? String
             hub.alwaysReasoning = effectiveAlwaysOn

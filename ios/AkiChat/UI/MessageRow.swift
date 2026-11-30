@@ -5,6 +5,7 @@ struct MessageRow: View, Equatable {
     let message: Message
     let fontSize: Double
     let isActive: Bool
+    var isGenerating: Bool = false
     var onRetry: () -> Void
     var onEdit: () -> Void
     var character: CharacterIdentity? = nil
@@ -14,36 +15,47 @@ struct MessageRow: View, Equatable {
     @State private var toolsExpanded = false
     @State private var copied = false
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.message == rhs.message && lhs.fontSize == rhs.fontSize && lhs.isActive == rhs.isActive && lhs.character == rhs.character && lhs.greetingID == rhs.greetingID && lhs.thinkingExpected == rhs.thinkingExpected
+        lhs.message == rhs.message && lhs.fontSize == rhs.fontSize && lhs.isActive == rhs.isActive && lhs.isGenerating == rhs.isGenerating && lhs.character == rhs.character && lhs.greetingID == rhs.greetingID && lhs.thinkingExpected == rhs.thinkingExpected
     }
     var body: some View {
         Group {
             if message.role == .user { userLayout } else { assistantLayout }
         }
     }
+    private var needsRichUserMarkdown: Bool {
+        message.content.contains("```") || message.content.contains("~~~") || message.content.contains("\n|")
+    }
     private var userLayout: some View {
         HStack {
-            Spacer(minLength: 44)
+            Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 4) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(message.images) { attachment in
                         AttachmentThumbnail(attachment: attachment).frame(maxHeight: 220).cornerRadius(12)
                     }
                     if !message.content.isEmpty {
-                        MarkdownView(source: message.content, size: fontSize)
+                        if needsRichUserMarkdown {
+                            MarkdownView(source: message.content, size: fontSize)
+                        } else {
+                            Text(message.content)
+                                .font(.system(size: CGFloat(fontSize)))
+                                .foregroundColor(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Theme.userBubble)
                 .cornerRadius(18)
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.hairline, lineWidth: 0.5))
                 if !isActive {
                     HStack(spacing: 12) {
                         copyButton
-                        Button(action: onEdit) {
-                            Image(systemName: "pencil").padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
-                        }.accessibilityLabel("编辑并重新发送")
+                        if !isGenerating {
+                            Button(action: onEdit) {
+                                Image(systemName: "pencil").padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
+                            }.accessibilityLabel("编辑并重新发送")
+                        }
                     }.font(.system(size: 12)).foregroundColor(.secondary).padding(.trailing, 4)
                 }
             }
@@ -73,7 +85,9 @@ struct MessageRow: View, Equatable {
                             Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         }.font(.system(size: 12, weight: .medium)).foregroundColor(.secondary)
                     }
-                    if expanded && !message.reasoning.isEmpty { NativeRichText(text: message.reasoning, size: max(12, fontSize - 2), color: .secondaryLabel) }
+                    if expanded && !message.reasoning.isEmpty {
+                        ThrottledReasoningText(text: message.reasoning, size: max(12, fontSize - 2), active: isActive)
+                    }
                 }
                 .padding(11).background(Theme.accent.opacity(0.08)).cornerRadius(12)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.16), lineWidth: 0.5))
@@ -84,8 +98,7 @@ struct MessageRow: View, Equatable {
                 AttachmentThumbnail(attachment: attachment).frame(maxHeight: 220).cornerRadius(12)
             }
             if !message.content.isEmpty {
-                if isActive { StreamingMarkdownView(source: message.content, size: fontSize) }
-                else { MarkdownView(source: message.content, size: fontSize) }
+                MarkdownView(source: message.content, size: fontSize, cacheResult: !isActive, streaming: isActive)
             }
             if let records = message.toolRecords, !records.isEmpty {
                 DisclosureGroup(isExpanded: $toolsExpanded) {
@@ -117,7 +130,7 @@ struct MessageRow: View, Equatable {
             if !isActive {
                 HStack(spacing: 14) {
                     copyButton
-                    if message.id != greetingID {
+                    if message.id != greetingID && !isGenerating {
                         Button(action: onRetry) {
                             Label("重新生成", systemImage: "arrow.clockwise").padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
                         }.accessibilityLabel("重试回答")
@@ -135,5 +148,25 @@ struct MessageRow: View, Equatable {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
         }.accessibilityLabel("复制消息")
+    }
+}
+
+private struct ThrottledReasoningText: View {
+    let text: String
+    let size: Double
+    let active: Bool
+    @State private var displayed = ""
+    @State private var lastUpdate = Date.distantPast
+    var body: some View {
+        NativeRichText(text: displayed, size: size, color: .secondaryLabel)
+            .onAppear { displayed = text; lastUpdate = Date() }
+            .onChange(of: text) { next in
+                if !active || Date().timeIntervalSince(lastUpdate) >= 0.30 {
+                    displayed = next; lastUpdate = Date()
+                }
+            }
+            .onChange(of: active) { isActive in
+                if !isActive { displayed = text; lastUpdate = Date() }
+            }
     }
 }

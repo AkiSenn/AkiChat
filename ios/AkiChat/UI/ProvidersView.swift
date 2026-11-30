@@ -37,7 +37,7 @@ struct ProvidersView: View {
                 Text("每个服务商拥有独立模型目录；顶部面板可跨服务商切换。密钥仅保存到 Keychain。自定义 Header 只用于非敏感元数据。")
                     .font(.caption).foregroundColor(.secondary)
             }.padding(18)
-        }.background(Theme.background).navigationTitle("API 服务商")
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("API 服务商")
             .sheet(item: $editing) { ProviderEditor(provider: $0, onConfigured: onConfigured).environmentObject(store).applyAppAppearance(store.settings.appearance) }
             .alert(item: $deleting) { p in
                 Alert(title: Text("删除 \(p.name)？"), message: Text("对应密钥也会删除，相关会话将切换至另一个配置。"), primaryButton: .destructive(Text("删除")) {
@@ -80,12 +80,19 @@ struct ProviderEditor: View {
                 var options = provider.options
                 if kind == .deepSeek {
                     options.supportsTools = true; options.supportsPrefix = true
+                    options.tokenLimitField = nil; options.sendSamplingParameters = nil; options.workBuddy = nil
                     options.contextWindow = max(options.contextWindow, 1048576); options.outputLimit = max(options.outputLimit, 32768)
                     provider.requestsStreamingUsage = true
                 } else if kind == .workBuddy {
-                    options.supportsTools = true; options.tokenLimitField = .maxTokens; options.sendSamplingParameters = false
+                    options.supportsTools = true; options.supportsPrefix = false
+                    options.tokenLimitField = .maxTokens; options.sendSamplingParameters = false
                     options.workBuddy = options.workBuddy ?? WorkBuddyOptions()
                     provider.requestsStreamingUsage = true
+                } else {
+                    options.supportsPrefix = false; options.tokenLimitField = nil
+                    options.sendSamplingParameters = nil; options.workBuddy = nil
+                    options.contextWindow = min(options.contextWindow, 128000); options.outputLimit = min(options.outputLimit, 16384)
+                    provider.requestsStreamingUsage = false
                 }
                 provider.options = options
             }
@@ -108,7 +115,7 @@ struct ProviderEditor: View {
                     if !status.isEmpty { Text(status).font(.footnote).foregroundColor(.red).accessibilityIdentifier("provider-status") }
                     DisclosureGroup("高级兼容设置", isExpanded: $advanced) { advancedOptions }.padding(.vertical, 8)
                 }.padding(18)
-            }.background(Theme.background).navigationTitle("配置 API 服务商").navigationBarTitleDisplayMode(.inline)
+            }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("配置 API 服务商").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: Button("取消") { cancelTest(); presentation.wrappedValue.dismiss() })
     }
     private var advancedOptions: some View {
@@ -164,11 +171,11 @@ struct ProviderEditor: View {
             Stepper("最大输出：\(provider.options.outputLimit) tokens", value: $provider.options.outputLimit, in: 256...131072, step: 256)
             Text("Hub 发送标准 reasoning_effort，不发送 DeepSeek 私有 thinking；其他 OpenAI 兼容服务商默认不发送两者。").font(.caption).foregroundColor(.secondary)
             Text("自定义非敏感 Headers（JSON 对象）").font(.caption)
-            TextEditor(text: $headers).frame(height: 80).font(.system(size: 12, design: .monospaced))
+            TextEditor(text: $headers).frame(height: 80).font(.system(size: 12, design: .monospaced)).roundedInputStyle()
         }
         Card {
             Text("Provider 默认提示词").font(.headline)
-            TextEditor(text: $provider.options.systemPrompt).frame(height: 90)
+            TextEditor(text: $provider.options.systemPrompt).frame(height: 90).roundedInputStyle()
             PresetSelection(selected: $provider.options.presetIDs, presets: store.settings.options.presets)
         }
         Card {

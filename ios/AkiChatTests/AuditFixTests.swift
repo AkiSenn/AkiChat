@@ -414,4 +414,150 @@ final class AuditFixTests: XCTestCase {
         try store.saveProvider(p, newKey: nil, deleteKey: true)
         XCTAssertFalse(store.hasConfiguredCredential)
     }
+
+    // MARK: - Deep Audit Regressions
+
+    func testModelDiscoveryHandlesNullAndFalseFlagsSafely() throws {
+        let json = """
+        {"data":[
+            {"id":"plain-model","input_modalities":null,"reasoning_fixed_effort":null,"reasoning_can_disable":false,"always_reasoning":false},
+            {"id":"deepseek-flash","input_modalities":null,"reasoning_can_disable":null}
+        ]}
+        """
+        let parsed = try ModelDiscovery.parse(Data(json.utf8), provider: .deepSeek)
+        let plain = try XCTUnwrap(parsed.first(where: { $0.id == "plain-model" }))
+        XCTAssertNil(plain.discovered.vision)
+        XCTAssertNil(plain.discovered.thinking)
+        let flash = try XCTUnwrap(parsed.first(where: { $0.id == "deepseek-flash" }))
+        XCTAssertEqual(flash.discovered.vision, true)
+    }
+
+    func testSSEIgnoresEmptyKeepalivesDecodesNumericErrorCodeAndFlushesOnContentFilter() throws {
+        var parser = SSEParser()
+        let events = try parser.feed(Data("data:\n\ndata: \n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n".utf8))
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.last, "[DONE]")
+
+        XCTAssertThrowsError(try ChatEnvelope.decode(Data("{\"error\":{\"message\":\"rate limited\",\"code\":429}}".utf8))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("rate limited"))
+        }
+
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [MockURLProtocol.self]
+        MockURLProtocol.handler = { req, client, proto in
+            client.urlProtocol(proto, didReceive: HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(proto, didLoad: Data("{\"choices\":[{\"message\":{\"content\":\"partial safe text\"},\"finish_reason\":\"content_filter\"}]}".utf8))
+            client.urlProtocolDidFinishLoading(proto)
+        }
+        let done = expectation(description: "non-streaming content filter flushes partial content")
+        var flushed = ""
+        let transport = ChatTransport()
+        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid")!), stream: false, configuration: config, onUpdate: { snapshot in
+            flushed = snapshot.content
+        }) { result in
+            if case .success = result { XCTFail("Expected content_filter failure") }
+            XCTAssertEqual(flushed, "partial safe text")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+    }
+
+    func testContextCompressionGuardsFullStrategyNoPendingLoopAndPreservesGreeting() throws {
+        let card = try CharacterCardParser.json(CharacterCardTests.fixture())
+        var c = Conversation(providerID: Provider.deepSeek.id)
+        let greeting = Message(role: .assistant, content: "开场白：港口夜色。")
+        c.character = CharacterBinding(characterID: card.id, snapshot: card, greetingMessageID: greeting.id)
+        c.messages = [greeting]
+        for i in 0..<4 {
+            c.messages += [Message(role: .user, content: "Q\(i) " + String(repeating: "文", count: 400)), Message(role: .assistant, content: "A\(i)")]
+        }
+        c.messages.append(Message(role: .user, content: "latest"))
+        c.options.context.inputBudget = 2048; c.options.context.outputBudget = 256
+        c.options.context.autoCompress = true; c.options.context.recentTurns = 1
+
+        c.options.context.strategy = .full
+        XCTAssertFalse(ContextManager.shouldCompress(provider: .deepSeek, conversation: c, settings: AppSettings(), tools: false))
+
+        c.options.context.strategy = .automatic
+        XCTAssertTrue(ContextManager.shouldCompress(provider: .deepSeek, conversation: c, settings: AppSettings(), tools: false))
+        let input = try ContextManager.compressionInput(conversation: c, provider: .deepSeek)
+        XCTAssertTrue(input.text.contains("开场白：港口夜色。"))
+        XCTAssertTrue(input.coveredMessageIDs.contains(greeting.id))
+
+        let summary = SummaryVersion(text: "{}", coveredMessageIDs: input.coveredMessageIDs, providerID: Provider.deepSeek.id, modelID: "deepseek-flash")
+        c.summaries = [summary]; c.activeSummaryID = summary.id
+        // Even if remaining recent turns are large, no pending older turns means shouldCompress must be false.
+        c.messages[c.messages.count - 1].content = String(repeating: "长", count: 900)
+        XCTAssertFalse(ContextManager.shouldCompress(provider: .deepSeek, conversation: c, settings: AppSettings(), tools: false))
+    }
+
+    func testSelectiveLoreEmptySecondaryKeysUnpaddedPNGAndURLHardening() throws {
+        let rawObj: [String: Any] = [
+            "spec": "chara_card_v2", "spec_version": "2.0",
+            "data": [
+                "name": "艾琳", "description": "旅者", "personality": "冷静", "scenario": "港口",
+                "first_mes": "你好", "mes_example": "",
+                "character_book": [
+                    "entries": [[
+                        "keys": ["灯塔"], "secondary_keys": [], "selective": true, "enabled": true,
+                        "constant": false, "content": "灯塔建于百年前。", "insertion_order": 1
+                    ]]
+                ]
+            ]
+        ]
+        let raw = try JSONSerialization.data(withJSONObject: rawObj, options: [.sortedKeys])
+        let unpadded = raw.base64EncodedString().trimmingCharacters(in: CharacterSet(charactersIn: "="))
+        let png = CharacterCardTests.embedded([CharacterCardTests.chunk("tEXt", Data("chara\0".utf8) + Data(unpadded.utf8))])
+        let imported = try CharacterCardParser.parse(png)
+        let active = CharacterPrompt.activated(imported.record, messages: [Message(role: .user, content: "灯塔在哪")])
+        XCTAssertEqual(active.ids, [0])
+
+        XCTAssertNil(ToolPolicy.publicURL("http://0x7f.0.0.1/admin"))
+        XCTAssertNil(ToolPolicy.publicURL("http://2130706433/"))
+        XCTAssertThrowsError(try Endpoint.url("http://010.8.8.8", path: "/v1/models", allowLANHTTP: true))
+
+        var options = ConversationOptions(); options.toolsEnabled = true; options.dateTool = true
+        let executor = BuiltInToolExecutor(options: options, search: nil, count: 5)
+        let done = expectation(description: "empty args current_time succeeds")
+        _ = executor.execute(ToolCall(id: "t1", function: .init(name: "current_time", arguments: ""))) { record in
+            XCTAssertFalse(record.failed)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+    }
+
+    func testSelectModelDisablesAutoSearchEditValidatesAndWarmLaunchWritesZeroShards() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let toolProvider = Provider.deepSeek
+        var plainModel = ModelRecord(id: "plain-no-tools", name: "Plain")
+        plainModel.discovered.tools = false; plainModel.manual = true
+        var toolModel = ModelRecord(id: "deepseek-flash", name: "Flash")
+        toolModel.discovered.tools = true
+        try db.save([toolProvider], key: "providers.v1")
+        try db.save([ModelCatalog(id: toolProvider.id, models: [toolModel, plainModel])], key: "catalogs.v2")
+        let initial = [Conversation(title: "Saved", providerID: toolProvider.id, messages: [
+            Message(role: .user, content: "first"), Message(role: .assistant, content: "reply")
+        ])]
+        try db.save(initial, key: "conversations.v1")
+
+        let store = AppStore(database: db)
+        flush(store)
+        // Warm restart on already-sharded DB must write 0 conversation shards.
+        let warm = AppStore(database: db)
+        flush(warm)
+        XCTAssertEqual(db.lastWrittenConversationShardCount, 0)
+
+        warm.setSearchMode(.automatic)
+        XCTAssertEqual(warm.current?.options.searchMode, .automatic)
+        warm.selectModel(providerID: toolProvider.id, modelID: "plain-no-tools")
+        XCTAssertEqual(warm.current?.options.searchMode, .off)
+
+        // Without API key in Keychain, editAndResend/regenerate must NOT delete existing history.
+        let userID = try XCTUnwrap(warm.messages.first?.id)
+        let assistantID = try XCTUnwrap(warm.messages.last?.id)
+        warm.editAndResend(userID, text: "edited")
+        XCTAssertEqual(warm.messages.count, 2)
+        XCTAssertEqual(warm.messages.first?.content, "first")
+        warm.regenerate(from: assistantID)
+        XCTAssertEqual(warm.messages.count, 2)
+    }
 }

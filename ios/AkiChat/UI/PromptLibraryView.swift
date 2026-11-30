@@ -42,9 +42,20 @@ struct PromptLibraryView: View {
                         do { sheet = .share(try ShareFile.make(data: JSONEncoder().encode(store.settings.options.presets), ext: "json")) }
                         catch { store.notice = error.localizedDescription }
                     }.frame(minHeight: 44)
+                        .background(
+                            Color.clear.fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                                do {
+                                    let url = try result.get()
+                                    BoundedFileReader.read(url, maxBytes: 1024 * 1024, limitMessage: "预设文件不得超过 1 MiB") { loaded in
+                                        do { try store.importPresets(try loaded.get()) }
+                                        catch { store.notice = error.localizedDescription }
+                                    }
+                                } catch { store.notice = error.localizedDescription }
+                            }
+                        )
                 }
             }.padding(18)
-        }.background(Theme.background).navigationTitle("提示词预设")
+        }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("提示词预设")
             .sheet(item: $sheet) { destination in
                 Group {
                     switch destination {
@@ -54,15 +65,6 @@ struct PromptLibraryView: View {
                 }.applyAppAppearance(store.settings.appearance)
             }
             .alert(item: $deleting) { p in Alert(title: Text("删除预设？"), message: Text(p.name), primaryButton: .destructive(Text("删除")) { store.deletePreset(p.id) }, secondaryButton: .cancel(Text("取消"))) }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                do {
-                    let url = try result.get()
-                    BoundedFileReader.read(url, maxBytes: 1024 * 1024, limitMessage: "预设文件不得超过 1 MiB") { loaded in
-                        do { try store.importPresets(try loaded.get()) }
-                        catch { store.notice = error.localizedDescription }
-                    }
-                } catch { store.notice = error.localizedDescription }
-            }
     }
 }
 struct PresetEditor: View {
@@ -72,10 +74,11 @@ struct PresetEditor: View {
     var body: some View {
         NavigationView {
             VStack(alignment: .leading, spacing: 18) {
-                TextField("名称", text: $preset.name).textFieldStyle(RoundedBorderTextFieldStyle())
-                TextEditor(text: $preset.text).padding(8).background(Theme.card).cornerRadius(14)
+                TextField("名称", text: $preset.name).roundedInputStyle()
+                TextEditor(text: $preset.text).roundedInputStyle()
                 Toggle("启用此预设", isOn: $preset.enabled)
-            }.padding(18).navigationTitle("编辑预设").navigationBarTitleDisplayMode(.inline)
+            }.padding(18).background(Theme.background.edgesIgnoringSafeArea(.all))
+                .navigationTitle("编辑预设").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: Button("取消") { presentation.wrappedValue.dismiss() }, trailing: Button("保存") {
                     store.savePreset(preset); presentation.wrappedValue.dismiss()
                 }.disabled(preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || preset.text.count > 32000))

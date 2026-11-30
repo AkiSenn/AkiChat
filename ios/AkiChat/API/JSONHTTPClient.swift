@@ -12,7 +12,7 @@ final class JSONHTTPClient: NSObject, URLSessionDataDelegate, Cancellable {
     func start(_ request: URLRequest, configuration: URLSessionConfiguration = .ephemeral,
                completion: @escaping (Result<Data, Error>) -> Void) {
         worker.async {
-            guard !self.terminal else { return }
+            guard !self.terminal, self.session == nil else { return }
             self.completion = completion
             configuration.urlCache = nil; configuration.httpCookieStorage = nil
             configuration.timeoutIntervalForRequest = request.timeoutInterval
@@ -32,7 +32,9 @@ final class JSONHTTPClient: NSObject, URLSessionDataDelegate, Cancellable {
         completionHandler(.allow)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil); finish(.failure(AppError.validation("服务返回重定向，请填写最终地址。")))
+        completionHandler(nil)
+        guard !terminal, task === self.task else { return }
+        finish(.failure(AppError.validation("服务返回重定向，请填写最终地址。")))
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
         guard !terminal, dataTask === task else { return }

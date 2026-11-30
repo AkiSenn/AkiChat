@@ -35,6 +35,7 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
                onUpdate: @escaping (ChatSnapshot) -> Void,
                completion: @escaping (Result<ChatSnapshot, Error>) -> Void) {
         worker.async {
+            guard !self.terminal, self.session == nil else { return }
             self.stream = stream; self.onUpdate = onUpdate; self.onCompletion = completion
             self.originalRequest = request
             configuration.timeoutIntervalForRequest = request.timeoutInterval
@@ -78,6 +79,7 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+        guard !terminal, task === self.task else { return }
         complete(.failure(AppError.validation("API 返回重定向，请填写最终 HTTPS 地址。")))
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -128,14 +130,16 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
                 toolParts[index] = call
             }
             snapshot.toolCalls = toolParts.keys.sorted().compactMap { toolParts[$0] }
+            dirty = true
             if let reason = choice.finish_reason, !reason.isEmpty {
                 sawFinish = true
                 snapshot.finishReason = reason
                 if reason == "content_filter" { throw AppError.validation("服务商拦截了这次回答。") }
             }
+        } else {
+            dirty = true
         }
         guard snapshot.content.utf8.count + snapshot.reasoning.utf8.count <= 8 * 1024 * 1024 else { throw AppError.validation("回答超出客户端长度限制，已保留内容。") }
-        dirty = true
     }
     private func flush() {
         guard dirty else { return }; dirty = false
