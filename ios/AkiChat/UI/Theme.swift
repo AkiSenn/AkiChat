@@ -157,27 +157,141 @@ struct GeminiSparkleShape: Shape {
     }
 }
 
+/// GPU-driven iOS 14 conic rainbow ring backed by CoreAnimation Render Server (60fps, ~0% CPU).
+struct GeminiRainbowRing: UIViewRepresentable {
+    var cornerRadius: CGFloat
+    var lineWidth: CGFloat = 1.8
+    var active: Bool
+    var duration: CFTimeInterval = 3.2
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeUIView(context: Context) -> RainbowRingView {
+        let view = RainbowRingView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.configure(cornerRadius: cornerRadius, lineWidth: lineWidth, active: active, duration: duration, reduceMotion: reduceMotion)
+        return view
+    }
+    func updateUIView(_ uiView: RainbowRingView, context: Context) {
+        uiView.configure(cornerRadius: cornerRadius, lineWidth: lineWidth, active: active, duration: duration, reduceMotion: reduceMotion)
+    }
+    final class RainbowRingView: UIView {
+        private let gradient = CAGradientLayer()
+        private let strokeMask = CAShapeLayer()
+        private var currentCornerRadius: CGFloat = 0
+        private var currentLineWidth: CGFloat = 1.8
+        private var isAnimating = false
+        private var animationDuration: CFTimeInterval = 3.2
+        private var observer: NSObjectProtocol?
+        private static let spectrum: [CGColor] = [
+            UIColor(red: 0.26, green: 0.52, blue: 0.96, alpha: 1).cgColor, // #4285F4 Blue
+            UIColor(red: 0.54, green: 0.44, blue: 0.92, alpha: 1).cgColor, // #8A70EB Indigo
+            UIColor(red: 0.61, green: 0.45, blue: 0.80, alpha: 1).cgColor, // #9B72CB Violet
+            UIColor(red: 0.85, green: 0.40, blue: 0.44, alpha: 1).cgColor, // #D96570 Coral
+            UIColor(red: 0.98, green: 0.74, blue: 0.02, alpha: 1).cgColor, // #FBBC04 Amber
+            UIColor(red: 0.20, green: 0.66, blue: 0.33, alpha: 1).cgColor, // #34A853 Emerald
+            UIColor(red: 0.26, green: 0.52, blue: 0.96, alpha: 1).cgColor  // Seamless loop
+        ]
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = false
+            gradient.type = .conic
+            gradient.colors = Self.spectrum
+            gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1.0, y: 0.5)
+            layer.addSublayer(gradient)
+            strokeMask.fillColor = UIColor.clear.cgColor
+            strokeMask.strokeColor = UIColor.white.cgColor
+            layer.mask = strokeMask
+            observer = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.syncAnimation(restart: false)
+            }
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        deinit { if let observer = observer { NotificationCenter.default.removeObserver(observer) } }
+        func configure(cornerRadius: CGFloat, lineWidth: CGFloat, active: Bool, duration: CFTimeInterval, reduceMotion: Bool) {
+            let geomChanged = abs(currentCornerRadius - cornerRadius) > 0.1 || abs(currentLineWidth - lineWidth) > 0.1
+            let durationChanged = abs(animationDuration - duration) > 0.05
+            currentCornerRadius = cornerRadius
+            currentLineWidth = lineWidth
+            animationDuration = duration
+            let shouldAnimate = active && !reduceMotion && !UIAccessibility.isReduceMotionEnabled
+            if geomChanged { setNeedsLayout() }
+            if isAnimating != shouldAnimate || (shouldAnimate && durationChanged) {
+                isAnimating = shouldAnimate
+                syncAnimation(restart: durationChanged)
+            }
+        }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            syncAnimation(restart: false)
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 1, bounds.height > 1 else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let diagonal = ceil(hypot(bounds.width, bounds.height)) + currentLineWidth * 2
+            gradient.bounds = CGRect(x: 0, y: 0, width: diagonal, height: diagonal)
+            gradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            strokeMask.frame = bounds
+            strokeMask.lineWidth = currentLineWidth
+            let inset = currentLineWidth * 0.5
+            let pathRect = bounds.insetBy(dx: inset, dy: inset)
+            strokeMask.path = UIBezierPath(roundedRect: pathRect, cornerRadius: max(0, currentCornerRadius - inset)).cgPath
+            CATransaction.commit()
+        }
+        private func syncAnimation(restart: Bool) {
+            let key = "gemini.rainbow.spin"
+            if isAnimating && window != nil {
+                if restart { gradient.removeAnimation(forKey: key) }
+                if gradient.animation(forKey: key) == nil {
+                    let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                    spin.fromValue = 0
+                    spin.toValue = Double.pi * 2
+                    spin.duration = animationDuration
+                    spin.repeatCount = .infinity
+                    spin.isRemovedOnCompletion = false
+                    gradient.add(spin, forKey: key)
+                }
+            } else {
+                gradient.removeAnimation(forKey: key)
+            }
+        }
+    }
+}
+
 struct GeminiSparkleView: View {
     var size: CGFloat = 24
     var animated: Bool = false
+    var halo: Bool = false
     @State private var pulse = false
     var body: some View {
-        GeminiSparkleShape()
-            .fill(Theme.geminiGradient)
-            .frame(width: size, height: size)
-            .scaleEffect(animated && pulse ? 1.12 : 1.0)
-            .rotationEffect(.degrees(animated && pulse ? 18 : 0))
-            .onAppear {
-                guard animated else { return }
+        ZStack {
+            if halo || animated {
+                GeminiRainbowRing(cornerRadius: size * 0.8, lineWidth: max(3, size * 0.22), active: true, duration: animated ? 2.4 : 5.5)
+                    .frame(width: size * 1.45, height: size * 1.45)
+                    .blur(radius: max(4, size * 0.24))
+                    .opacity(animated ? 0.65 : 0.42)
+                    .allowsHitTesting(false)
+            }
+            GeminiSparkleShape()
+                .fill(Theme.geminiGradient)
+                .frame(width: size, height: size)
+                .scaleEffect(animated && pulse ? 1.12 : 1.0)
+                .rotationEffect(.degrees(animated && pulse ? 18 : 0))
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            guard animated else { return }
+            withAnimation(Animation.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
+        }
+        .onChange(of: animated) { active in
+            if active {
                 withAnimation(Animation.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) { pulse = false }
             }
-            .onChange(of: animated) { active in
-                if active {
-                    withAnimation(Animation.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
-                } else {
-                    withAnimation(.easeOut(duration: 0.2)) { pulse = false }
-                }
-            }
+        }
     }
 }
 

@@ -3,15 +3,19 @@ import UIKit
 
 struct ChatComposer: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var draft: ComposerState
     var onPhotos: () -> Void
     var onAdvanced: () -> Void
     var onThinking: () -> Void
     var onSearch: () -> Void
     @State private var inputHeight: CGFloat = 42
+    @State private var sendPulse = false
     private var canSend: Bool {
         !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty
     }
+    private var rainbowActive: Bool { store.isGenerating || sendPulse || canSend }
+    private var rainbowFull: Bool { store.isGenerating || sendPulse }
     private var placeholderText: String {
         if let name = store.current?.character?.snapshot.fields.name { return "和 \(name) 聊聊…" }
         return "问问 \(store.providerName)…"
@@ -53,7 +57,13 @@ struct ChatComposer: View {
                             .accessibilityLabel("消息输入框")
                     }
                     Button {
-                        if store.isGenerating { store.stop() } else { store.send() }
+                        if store.isGenerating {
+                            store.stop()
+                        } else {
+                            sendPulse = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { sendPulse = false }
+                            store.send()
+                        }
                     } label: {
                         ZStack {
                             if store.isGenerating {
@@ -101,17 +111,31 @@ struct ChatComposer: View {
                 }
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
-            .background(Theme.card)
-            .cornerRadius(28)
+            .background(
+                ZStack {
+                    if rainbowActive {
+                        GeminiRainbowRing(cornerRadius: 28, lineWidth: rainbowFull ? 5.5 : 3.5, active: rainbowActive, duration: rainbowFull ? 2.6 : 4.2)
+                            .blur(radius: rainbowFull ? 10 : 7)
+                            .opacity(rainbowFull ? (colorScheme == .dark ? 0.56 : 0.36) : (colorScheme == .dark ? 0.28 : 0.18))
+                            .allowsHitTesting(false)
+                    }
+                    RoundedRectangle(cornerRadius: 28).fill(Theme.card)
+                }
+            )
             .overlay(
-                Group {
-                    if store.isGenerating {
-                        RoundedRectangle(cornerRadius: 28).stroke(Theme.geminiBorderGradient, lineWidth: 1.25)
-                    } else {
-                        RoundedRectangle(cornerRadius: 28).stroke(Theme.hairline, lineWidth: 0.6)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 28)
+                        .stroke(Theme.hairline, lineWidth: 0.6)
+                        .opacity(rainbowFull ? 0 : 1)
+                    if rainbowActive {
+                        GeminiRainbowRing(cornerRadius: 28, lineWidth: rainbowFull ? 1.85 : 1.15, active: rainbowActive, duration: rainbowFull ? 2.6 : 4.2)
+                            .opacity(rainbowFull ? 0.95 : 0.55)
+                            .allowsHitTesting(false)
                     }
                 }
             )
+            .animation(.easeInOut(duration: 0.28), value: rainbowActive)
+            .animation(.easeInOut(duration: 0.28), value: rainbowFull)
             .padding(.horizontal, 12).padding(.bottom, 8)
         }
         .background(Theme.background)

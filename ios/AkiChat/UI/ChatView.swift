@@ -199,14 +199,8 @@ struct ChatView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 20) {
             Spacer().frame(height: 36)
-            ZStack {
-                Circle()
-                    .fill(Theme.geminiGradient)
-                    .opacity(0.13)
-                    .frame(width: 64, height: 64)
-                    .blur(radius: 14)
-                GeminiSparkleView(size: 38)
-            }
+            GeminiSparkleView(size: 38, halo: true)
+                .padding(.leading, 4)
             VStack(alignment: .leading, spacing: 6) {
                 Text("你好，\n今天想探索什么？")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
