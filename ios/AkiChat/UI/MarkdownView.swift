@@ -24,8 +24,12 @@ enum MarkdownParser {
         return tableSeparator.firstMatch(in: compact, range: NSRange(location: 0, length: (compact as NSString).length)) != nil
     }
     private static func fenceMarker(_ line: String) -> (char: Character, count: Int, rest: String)? {
-        let trimmed = line.drop(while: { $0 == " " })
-        guard line.count - trimmed.count <= 3, let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        // Only the first four spaces matter. Avoid full Unicode String.count scans
+        // on every ordinary line or long line inside a code fence.
+        let indent = line.prefix(4).prefix(while: { $0 == " " }).count
+        guard indent <= 3 else { return nil }
+        let trimmed = line.dropFirst(indent)
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
         let count = trimmed.prefix(while: { $0 == first }).count
         guard count >= 3 else { return nil }
         return (first, count, String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces))
@@ -220,28 +224,37 @@ private struct MarkdownBlockView: View, Equatable {
     }
 }
 
+/// One line split per render keeps long historical code blocks from repeatedly
+/// scanning and allocating the same line array just to show count and preview.
+struct CodeBlockDisplay {
+    let lineCount: Int
+    let isLong: Bool
+    let visibleText: String
+
+    init(text: String, expanded: Bool) {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        lineCount = lines.count
+        let long = lines.count > 26
+        isLong = long
+        visibleText = long && !expanded ? lines.prefix(20).joined(separator: "\n") : text
+    }
+}
+
 private struct CodeBlockView: View {
     let language: String
     let text: String
     let size: Double
     @State private var copied = false
     @State private var expanded = false
-    private static let previewLimit = 20
-    private static let collapseThreshold = 26
-    private var lines: [Substring] { text.split(separator: "\n", omittingEmptySubsequences: false) }
-    private var isLong: Bool { lines.count > Self.collapseThreshold }
-    private var visibleText: String {
-        guard isLong && !expanded else { return text }
-        return lines.prefix(Self.previewLimit).joined(separator: "\n")
-    }
     var body: some View {
+        let display = CodeBlockDisplay(text: text, expanded: expanded)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(language.isEmpty ? "代码" : language)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundColor(.secondary)
-                if lines.count > 1 {
-                    Text("\(lines.count) 行").font(.caption2).foregroundColor(.secondary.opacity(0.75))
+                if display.lineCount > 1 {
+                    Text("\(display.lineCount) 行").font(.caption2).foregroundColor(.secondary.opacity(0.75))
                 }
                 Spacer()
                 copyButton
@@ -250,16 +263,16 @@ private struct CodeBlockView: View {
             .background(Theme.codeHeader)
             Divider().opacity(0.35)
             ScrollView(.horizontal, showsIndicators: true) {
-                Text(visibleText)
+                Text(display.visibleText)
                     .font(.system(size: CGFloat(max(12, size - 2)), design: .monospaced))
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(12)
             }
-            if isLong {
+            if display.isLong {
                 Divider().opacity(0.35)
                 HStack {
                     Button { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } } label: {
-                        Label(expanded ? "收起代码" : "展开全部（\(lines.count) 行）", systemImage: expanded ? "chevron.up" : "chevron.down")
+                        Label(expanded ? "收起代码" : "展开全部（\(display.lineCount) 行）", systemImage: expanded ? "chevron.up" : "chevron.down")
                             .font(.caption).foregroundColor(Theme.accent)
                     }
                     Spacer()

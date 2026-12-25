@@ -152,6 +152,62 @@ final class PerformanceRegressionTests: XCTestCase {
         loader.release(); XCTAssertNil(loader.image)
         withExtendedLifetime(sink) {}
     }
+    func testCodeBlockDisplayMatchesLegacyCollapsedAndExpanded() {
+        let values = [
+            "",
+            "single line",
+            String(repeating: "line\n", count: 19),
+            (0..<26).map { "line\($0)" }.joined(separator: "\n"),
+            (0..<27).map { "line\($0)" }.joined(separator: "\n"),
+            String(repeating: "文字 👩🏽‍💻\n\n", count: 20),
+            String(repeating: "a\r\nb\r\n", count: 30),
+            (0..<5000).map { "let line\($0) = \($0)" }.joined(separator: "\n") + "\n"
+        ]
+        for text in values {
+            // Preserve prior Character-based split, including empty and trailing lines.
+            let legacyLines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            for expanded in [false, true] {
+                let display = CodeBlockDisplay(text: text, expanded: expanded)
+                let long = legacyLines.count > 26
+                let legacyText = long && !expanded ? legacyLines.prefix(20).joined(separator: "\n") : text
+                XCTAssertEqual(display.lineCount, legacyLines.count)
+                XCTAssertEqual(display.isLong, long)
+                XCTAssertEqual(display.visibleText, legacyText)
+            }
+        }
+    }
+
+    func testMarkdownFenceBoundedIndentPreservesParsing() {
+        for marker in ["```", "~~~"] {
+            for indent in 0...3 {
+                let spaces = String(repeating: " ", count: indent)
+                let markdown = spaces + marker + "swift\n" + "let n = 1\n" + spaces + marker
+                let blocks = MarkdownParser.blocks(markdown)
+                XCTAssertEqual(blocks.map(\.kind), [.code("swift")])
+                XCTAssertEqual(blocks.first?.text, "let n = 1")
+            }
+            let indented = "    " + marker + "swift\nplain\n    " + marker
+            let blocks = MarkdownParser.blocks(indented)
+            XCTAssertEqual(blocks.map(\.kind), [.paragraph])
+            XCTAssertEqual(blocks.first?.text, indented)
+
+            // Four-space pseudo-closer stays content until a valid closing fence.
+            let pseudoClosing = "    " + marker
+            let open = marker + "swift\n" + pseudoClosing + "\n" + marker
+            let code = MarkdownParser.blocks(open)
+            XCTAssertEqual(code.map(\.kind), [.code("swift")])
+            XCTAssertEqual(code.first?.text, pseudoClosing)
+        }
+        let longLine = String(repeating: "文字 👩🏽‍💻 ", count: 10000)
+        let normal = MarkdownParser.blocks(longLine)
+        XCTAssertEqual(normal.map(\.kind), [.paragraph])
+        XCTAssertEqual(normal.first?.text, longLine)
+        let marker = "```"
+        let fenced = MarkdownParser.blocks(marker + "\n" + longLine + "\n" + marker)
+        XCTAssertEqual(fenced.map(\.kind), [.code("")])
+        XCTAssertEqual(fenced.first?.text, longLine)
+    }
+
     func testMeasureLongMarkdownParsing() {
         let source = "# Long document\n\n```swift\n" + (0..<5000).map { "let codeLine\($0) = \($0)" }.joined(separator: "\n") + "\n```"
         measure { XCTAssertEqual(MarkdownParser.blocks(source).count, 2) }
