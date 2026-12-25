@@ -7,7 +7,7 @@ extension AppStore {
     static func uiFixtureDatabase() throws -> LocalDatabase? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "--ui-fixture"), args.indices.contains(index + 1),
-              let count = Int(args[index + 1]), [0, 100, 500].contains(count) else { return nil }
+              let count = Int(args[index + 1]), [0, 4, 100, 500].contains(count) else { return nil }
         let db = try LocalDatabase(inMemory: true)
         var deepSeek = Provider.deepSeek
         if args.contains("--ui-search-credential") {
@@ -34,6 +34,9 @@ extension AppStore {
         var messages = (0..<count).map { index in
             Message(role: index.isMultiple(of: 2) ? .user : .assistant,
                     content: "测试消息 \(index) · **Markdown**\n\n```swift\nlet value = \(index)\n```\n\n这是界面性能检查使用的合成内容。")
+        }
+        if count == 4 {
+            for i in messages.indices { messages[i].content = "Retry fixture " + String(i) }
         }
         if count == 500 {
             messages[count - 1].content += "\n\n```swift\n" + (0..<500).map { "let longCodeLine\($0) = \($0) // synthetic fixture" }.joined(separator: "\n") + "\n```"

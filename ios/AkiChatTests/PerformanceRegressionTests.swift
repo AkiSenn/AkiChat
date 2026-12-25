@@ -77,6 +77,64 @@ final class PerformanceRegressionTests: XCTestCase {
         }, evaluatedWith: nil)
         wait(for: [saved], timeout: 3); withExtendedLifetime(sink) {}
     }
+    func testReselectKeepsStreamAndSwitchRejectsLateEvents() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        let other = try XCTUnwrap(store.selectedID)
+        store.setDraft("other draft"); store.newConversation()
+        let active = try XCTUnwrap(store.selectedID)
+        store.setDraft("question"); store.send()
+        sender.update?(ChatSnapshot(content: "partial"))
+        store.setDraft("next question")
+        store.selectConversation(active)
+        XCTAssertTrue(store.isGenerating); XCTAssertFalse(sender.cancelled)
+        sender.update?(ChatSnapshot(content: "continued"))
+        XCTAssertEqual(store.chat.rows.last?.message.content, "continued")
+        store.selectConversation(other)
+        XCTAssertTrue(sender.cancelled); XCTAssertFalse(store.isGenerating)
+        sender.update?(ChatSnapshot(content: "late"))
+        sender.finish?(.success(ChatSnapshot(content: "late")))
+        XCTAssertTrue(store.chat.rows.isEmpty); XCTAssertEqual(store.draft, "other draft")
+        store.selectConversation(active)
+        XCTAssertEqual(store.messages.last?.state, .stopped)
+        XCTAssertEqual(store.messages.last?.content, "continued")
+        XCTAssertEqual(store.draft, "next question")
+    }
+    func testRetryAfterDisconnectAndOlderTurnConfirmation() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let original = history(2)
+        try db.save([Conversation(providerID: p.id, messages: original)], key: "conversations.v1")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        store.setDraft("second question"); store.send()
+        sender.update?(ChatSnapshot(content: "partial"))
+        sender.finish?(.failure(URLError(.networkConnectionLost)))
+        let failed = try XCTUnwrap(store.messages.last)
+        XCTAssertEqual(failed.state, .failed); XCTAssertEqual(failed.content, "partial")
+        store.setDraft("unsent")
+        store.regenerate(from: original[1].id)
+        XCTAssertEqual(store.messages.count, 4); XCTAssertFalse(store.isGenerating)
+        XCTAssertEqual(sender.requests, 1)
+        store.regenerate(from: failed.id)
+        XCTAssertEqual(sender.requests, 2)
+        sender.finish?(.success(ChatSnapshot(content: "recovered")))
+        XCTAssertEqual(store.messages.last?.content, "recovered")
+        XCTAssertEqual(store.messages.count, 4)
+        store.regenerate(from: original[1].id, confirmedRemoval: true)
+        XCTAssertEqual(sender.requests, 3)
+        sender.finish?(.success(ChatSnapshot(content: "replacement")))
+        XCTAssertEqual(store.messages.map(\.content), [original[0].content, "replacement"])
+        XCTAssertEqual(store.draft, "unsent")
+    }
     func testMarkdownParsesOffMainAndDiscardsObsoleteResult() {
         let document = MarkdownDocument(parser: { source in
             XCTAssertFalse(Thread.isMainThread)
@@ -216,6 +274,9 @@ final class PerformanceRegressionTests: XCTestCase {
 
 private final class PerformanceSender: ChatRequestSending {
     var update: ((ChatSnapshot) -> Void)?
-    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { update = onUpdate }
-    func cancel() {}
+    var finish: ((Result<ChatSnapshot, Error>) -> Void)?
+    var cancelled = false
+    var requests = 0
+    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { requests += 1; update = onUpdate; finish = completion }
+    func cancel() { cancelled = true }
 }

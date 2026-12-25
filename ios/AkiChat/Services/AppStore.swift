@@ -278,7 +278,10 @@ final class AppStore: ObservableObject {
         c.character = CharacterBinding(characterID: card.id, snapshot: card, greetingMessageID: message?.id)
         conversations.insert(c, at: 0); dirtyConversationIDs.insert(c.id); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
     }
-    func selectConversation(_ id: UUID) { stop(); commitDraft(); selectedID = id; loadSelection(); renderRevision += 1; persist(immediate: true) }
+    func selectConversation(_ id: UUID) {
+        guard id != selectedID, conversations.contains(where: { $0.id == id }) else { return }
+        stop(); commitDraft(); selectedID = id; loadSelection(); renderRevision += 1; persist(immediate: true)
+    }
     func selectProvider(_ id: UUID) { guard !isGenerating else { return }; mutate(messagesChanged: false) { $0.providerID = id; $0.options.modelID = nil }; persist() }
     func selectModel(providerID: UUID, modelID: String) {
         guard !isGenerating, let base = providers.first(where: { $0.id == providerID }), let model = models(for: providerID).first(where: { $0.id == modelID }) else { return }
@@ -503,7 +506,13 @@ final class AppStore: ObservableObject {
         }
         chat.requestLatest(); beginGeneration()
     }
-    func regenerate(from id: UUID) {
+    func retryWouldRemoveLaterTurns(_ id: UUID) -> Bool {
+        let history = messages
+        guard let index = history.firstIndex(where: { $0.id == id }) else { return false }
+        return history[(index + 1)...].contains { $0.role == .user }
+    }
+    func regenerate(from id: UUID, confirmedRemoval: Bool = false) {
+        guard confirmedRemoval || !retryWouldRemoveLaterTurns(id) else { return }
         guard !isGenerating else { return }
         guard id != current?.character?.greetingMessageID else { notice = "开场白来自角色卡，不需要付费重新生成；可在角色详情中选择开场白创建新对话。"; return }
         guard let index = messages.firstIndex(where: { $0.id == id }),

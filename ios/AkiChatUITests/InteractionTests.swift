@@ -149,6 +149,18 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["model-selector"].label.contains("deepseek-v4-pro"))
         capture(app, name: "character-chat-local-opening-and-model")
     }
+    func testCancelRetryOfOlderAnswerPreservesNextTurn() {
+        let app = launch(4)
+        let retries = app.buttons.matching(NSPredicate(format: "label == %@", "重试回答"))
+        XCTAssertTrue(retries.element(boundBy: 1).waitForExistence(timeout: 5))
+        retries.element(boundBy: 0).tap()
+        let warning = app.alerts["重新生成这条回答？"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.buttons["删除并重新生成"].exists)
+        warning.buttons["取消"].tap()
+        XCTAssertEqual(retries.count, 2)
+        XCTAssertTrue(app.staticTexts["Retry fixture 2"].exists)
+    }
     func testHundredMessageScrollAndModelPanel() {
         let app = launch(100)
         app.scrollViews.firstMatch.swipeDown()

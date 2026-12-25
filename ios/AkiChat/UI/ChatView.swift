@@ -5,6 +5,7 @@ struct ChatView: View {
     @EnvironmentObject var store: AppStore
     @State private var sheet: ChatSheet?
     @State private var editedText = ""
+    @State private var pendingRetry: UUID?
     @State private var showDrawer = false
     @GestureState private var drawerDrag: CGFloat = 0
     @State private var canPresentNoticeAlert = true
@@ -86,8 +87,20 @@ struct ChatView: View {
         .onChange(of: sheet == nil) { isNil in
             if !isNil { canPresentNoticeAlert = false }
         }
-        .alert(isPresented: Binding(get: { store.notice != nil && sheet == nil && !showDrawer && canPresentNoticeAlert }, set: { if !$0 { store.notice = nil } })) {
-            Alert(title: Text("AkiChat"), message: Text(store.notice ?? ""), dismissButton: .default(Text("好")))
+        .alert(isPresented: Binding(get: {
+            pendingRetry != nil || (store.notice != nil && sheet == nil && !showDrawer && canPresentNoticeAlert)
+        }, set: { visible in
+            guard !visible else { return }
+            if pendingRetry != nil { pendingRetry = nil } else { store.notice = nil }
+        })) {
+            if let id = pendingRetry {
+                return Alert(title: Text("重新生成这条回答？"),
+                             message: Text("将删除这条回答和之后的所有消息。即使新请求失败，这些消息也无法恢复。"),
+                             primaryButton: .destructive(Text("删除并重新生成")) {
+                                 DispatchQueue.main.async { store.regenerate(from: id, confirmedRemoval: true) }
+                             }, secondaryButton: .cancel(Text("取消")))
+            }
+            return Alert(title: Text("AkiChat"), message: Text(store.notice ?? ""), dismissButton: .default(Text("好")))
         }
     }
     @ViewBuilder
@@ -189,7 +202,10 @@ struct ChatView: View {
     }
     private var messageList: some View {
         ChatTimelineView(presentation: store.chat, fontSize: store.settings.fontSize,
-                         onRetry: { store.regenerate(from: $0) },
+                         onRetry: { id in
+                             if store.retryWouldRemoveLaterTurns(id) { pendingRetry = id }
+                             else { store.regenerate(from: id) }
+                         },
                          onEdit: { editedText = $0.content; sheet = .edit($0) },
                          welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) },
                          greetingID: store.current?.character?.greetingMessageID,
