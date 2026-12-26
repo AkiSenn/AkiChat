@@ -157,6 +157,53 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("apiKeyReference"))
         XCTAssertThrowsError(try ExportService.decode(Data("{\"version\":99,\"conversations\":[]}".utf8)))
     }
+    func testChatShareFilesAndRestoreAsCopy() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let code = "```swift\n" + String(repeating: "print(\"秋天🍂\")\n", count: 2000) + "```"
+        let c = Conversation(title: "私人标题\n第二行", providerID: Provider.deepSeek.id,
+                             messages: [Message(role: .user, content: "中文问题"),
+                                        Message(role: .assistant, content: code, state: .stopped)])
+        try db.save([c], key: "conversations.v1")
+        let store = AppStore(database: db)
+        store.setDraft("未发送草稿")
+        let snapshot = store.exportConversations()
+        let md = expectation(description: "read Markdown")
+        ShareFile.prepare(.markdown(try XCTUnwrap(snapshot.first))) { result in
+            defer { md.fulfill() }
+            do {
+                let url = try result.get().url
+                defer { try? FileManager.default.removeItem(at: url) }
+                XCTAssertEqual(url.pathExtension, "md")
+                XCTAssertFalse(url.lastPathComponent.contains("私人标题"))
+                let text = try String(contentsOf: url, encoding: .utf8)
+                XCTAssertTrue(text.hasPrefix("# 私人标题 第二行\n"))
+                XCTAssertTrue(text.contains("## 你 · ")); XCTAssertTrue(text.contains("中文问题"))
+                XCTAssertTrue(text.contains(code)); XCTAssertTrue(text.contains("已停止"))
+                XCTAssertFalse(text.contains("未发送草稿"))
+            } catch { XCTFail(error.localizedDescription) }
+        }
+        let restored = expectation(description: "restore shared JSON file")
+        ShareFile.prepare(.backup(snapshot)) { result in
+            do {
+                let url = try result.get().url
+                XCTAssertEqual(url.pathExtension, "json")
+                let text = try String(contentsOf: url, encoding: .utf8)
+                for key in ["apiKeyReference", "baseURL", "customHeaders", "Authorization"] {
+                    XCTAssertFalse(text.contains(key))
+                }
+                store.importArchive(from: url) { error in
+                    defer { try? FileManager.default.removeItem(at: url); restored.fulfill() }
+                    XCTAssertNil(error)
+                    XCTAssertEqual(store.conversations.count, 2)
+                    XCTAssertEqual(store.selectedID, c.id)
+                    XCTAssertNotEqual(store.conversations.last?.id, c.id)
+                    XCTAssertEqual(store.conversations.last?.messages, c.messages)
+                    XCTAssertEqual(store.conversations.last?.draft, "未发送草稿")
+                }
+            } catch { XCTFail(error.localizedDescription); restored.fulfill() }
+        }
+        wait(for: [md, restored], timeout: 10)
+    }
     func testDuplicateIDsRejected() throws {
         let c = Conversation(providerID: Provider.deepSeek.id)
         XCTAssertThrowsError(try ExportService.decode(ExportService.json([c, c])))

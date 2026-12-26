@@ -69,6 +69,10 @@ final class PerformanceRegressionTests: XCTestCase {
         for i in 0..<100 { sender.update?(ChatSnapshot(content: "last \(i)")) }
         XCTAssertLessThan(storeChanges, 20)
         XCTAssertEqual(store.chat.rows.last?.message.content, "last 99")
+        let exported = try XCTUnwrap(store.exportConversations().first)
+        XCTAssertEqual(exported.messages.last?.content, "last 99")
+        XCTAssertTrue(ExportService.markdown(exported).contains("生成中（部分内容）"))
+        XCTAssertTrue(store.isGenerating)
         store.stop()
         XCTAssertEqual(store.messages.last?.content, "last 99"); XCTAssertEqual(store.messages.last?.state, .stopped)
         XCTAssertEqual(store.messages.count, 102)

@@ -127,16 +127,33 @@ enum ExportService {
         return archive.conversations
     }
     static func markdown(_ c: Conversation) -> String {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        func heading(_ text: String) -> String { text.components(separatedBy: .newlines).joined(separator: " ") }
         let messages = c.messages.map { m -> String in
-            let role = m.role == .user ? "你" : (m.role == .tool ? "工具结果" : "AkiChat")
+            let role: String
+            switch m.role {
+            case .user: role = "你"
+            case .assistant: role = heading(c.character?.snapshot.fields.name ?? "AkiChat")
+            case .tool: role = "工具结果"
+            case .system: role = "系统"
+            }
+            let status: String
+            switch m.state {
+            case .complete: status = m.id == c.character?.greetingMessageID ? " · 开场白" : ""
+            case .generating: status = " · 生成中（部分内容）"
+            case .stopped: status = " · 已停止"
+            case .failed: status = " · 生成失败"
+            }
             let tools = (m.toolCalls ?? []).map { "\n\n工具 \($0.function.name)（\($0.id)）\n\n```json\n\($0.function.arguments)\n```" }.joined()
             let sources = (m.sources ?? []).map { "\n- [\($0.title)](\($0.url))" }.joined()
-            return "## \(role)\n\n" +
+            return "## \(role) · \(clock.string(from: m.createdAt))\(status)\n\n" +
             (m.reasoning.isEmpty ? "" : "<details><summary>思考</summary>\n\n\(m.reasoning)\n\n</details>\n\n") +
             m.content + tools + m.images.map { "\n\n![图片](\($0.dataURL))" }.joined() + sources + "\n\n"
         }.joined()
         let summaries = (c.summaries ?? []).map { "## 摘要版本 \($0.id)\n\n\($0.text)\n\n覆盖 \($0.coveredMessageIDs.count) 条原始消息；额外用量 \($0.usage?.total_tokens.map(String.init) ?? "未返回") tokens。\n\n" }.joined()
-        return "# \(c.title)\n\n" + (c.character.map { "角色：" + $0.snapshot.fields.name + "（角色设定保存在 JSON 导出中）\n\n" } ?? "") + messages + summaries
+        return "# \(heading(c.title))\n\n" + (c.character.map { "角色：" + heading($0.snapshot.fields.name) + "（角色设定保存在 JSON 导出中）\n\n" } ?? "") + messages + summaries
     }
 }
 

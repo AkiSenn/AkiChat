@@ -181,6 +181,22 @@ final class InteractionTests: XCTestCase {
         app.buttons["返回最新消息"].tap()
         XCTAssertTrue(app.staticTexts["History row 98"].waitForExistence(timeout: 5))
     }
+    func testDrawerMarkdownOpensSystemShare() {
+        let app = launch(4)
+        app.buttons["会话抽屉"].tap()
+        let menu = app.buttons["history-export"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5)); menu.tap()
+        let markdown = app.buttons["导出当前会话 Markdown"]
+        XCTAssertTrue(markdown.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["备份当前会话 JSON"].exists)
+        XCTAssertTrue(app.buttons["备份全部会话 JSON"].exists)
+        markdown.tap()
+        let share = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label BEGINSWITH %@ OR label IN %@",
+            "ActivityListView", "AkiChat-Chat-", ["存储到文件", "Save to Files"])).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 12))
+        capture(app, name: "markdown-system-share")
+    }
     func testHundredMessageScrollAndModelPanel() {
         let app = launch(100)
         app.scrollViews.firstMatch.swipeDown()

@@ -98,17 +98,50 @@ final class ComposerTextView: UITextView {
 struct ShareFile: Identifiable {
     var id = UUID()
     var url: URL
-    static func make(data: Data, ext: String) throws -> ShareFile {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AkiChat-\(UUID().uuidString).\(ext)")
+    enum ChatExport {
+        case markdown(Conversation)
+        case backup([Conversation])
+    }
+    private static let writer = DispatchQueue(label: "com.akisenn.akichat.export", qos: .userInitiated)
+    static func prepare(_ export: ChatExport, completion: @escaping (Result<ShareFile, Error>) -> Void) {
+        writer.async {
+            let result = Result { () throws -> ShareFile in
+                switch export {
+                case .markdown(let conversation):
+                    return try make(data: Data(ExportService.markdown(conversation).utf8), ext: "md", label: "Chat")
+                case .backup(let conversations):
+                    guard conversations.count <= 5000 else { throw AppError.validation("超过 5000 个会话，请按会话分别导出。") }
+                    let data = try ExportService.json(conversations)
+                    guard data.count <= 80 * 1024 * 1024 else {
+                        throw AppError.validation("备份超过 80 MiB 导入上限，请分会话导出或减少附件。")
+                    }
+                    return try make(data: data, ext: "json", label: "Backup")
+                }
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+    static func make(data: Data, ext: String, label: String = "Presets") throws -> ShareFile {
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "AkiChat-\(label)-\(date.string(from: Date()))-\(UUID().uuidString.prefix(8)).\(ext)"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return ShareFile(url: url)
     }
 }
 struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
+    var onFailure: () -> Void = {}
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
+        controller.completionWithItemsHandler = { _, _, _, error in
+            try? FileManager.default.removeItem(at: url)
+            if let error = error as NSError?, error.domain != NSCocoaErrorDomain || error.code != NSUserCancelledError {
+                DispatchQueue.main.async { onFailure() }
+            }
+        }
         return controller
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

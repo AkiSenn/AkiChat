@@ -146,7 +146,18 @@ final class AppStore: ObservableObject {
         conversations[i].draft = composer.text; conversations[i].draftImages = composer.images
         dirtyConversationIDs.insert(conversations[i].id)
     }
-    func exportConversations() -> [Conversation] { commitDraft(); return conversations }
+    func exportConversations() -> [Conversation] {
+        var snapshot = conversations
+        if let index = snapshot.firstIndex(where: { $0.id == selectedID }) {
+            snapshot[index].draft = composer.text
+            snapshot[index].draftImages = composer.images
+            // The persisted checkpoint can lag the visible stream by two seconds.
+            if let live = run?.conversation, live.id == selectedID {
+                snapshot[index].messages = live.messages
+            }
+        }
+        return snapshot
+    }
     private func loadSelection() {
         composer.load(current); chat.select(selectedID, messages: messages); resolveProvider()
     }

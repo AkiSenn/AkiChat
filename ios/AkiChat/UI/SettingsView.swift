@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var deletion: Deletion?
     private enum Deletion: String, Identifiable { case conversation, all; var id: String { rawValue } }
     @State private var sharing: ShareFile?
+    @State private var preparing = false
     var body: some View {
         NavigationView {
             ScrollView {
@@ -76,11 +77,17 @@ struct SettingsView: View {
                     GeminiSectionHeader(title: "本地数据", trailing: "\(store.conversations.count) 个会话")
                     Card {
                         Button {
-                            do { sharing = try ShareFile.make(data: ExportService.json(store.exportConversations()), ext: "json") }
-                            catch { store.notice = error.localizedDescription }
+                            preparing = true
+                            ShareFile.prepare(.backup(store.exportConversations())) { result in
+                                preparing = false
+                                switch result {
+                                case .success(let file): sharing = file
+                                case .failure(let error): store.notice = "备份失败，" + error.localizedDescription
+                                }
+                            }
                         } label: {
-                            GeminiRowLabel(title: "导出全部会话 JSON", subtitle: "完整保真备份，不含 API Key", symbol: "square.and.arrow.up", showChevron: false)
-                        }.buttonStyle(PlainButtonStyle())
+                            GeminiRowLabel(title: preparing ? "正在备份…" : "导出全部会话 JSON", subtitle: "含草稿、图片和会话设定，不含服务商密钥", symbol: "square.and.arrow.up", showChevron: false)
+                        }.buttonStyle(PlainButtonStyle()).disabled(preparing)
                         GeminiDivider()
                         Button { deletion = .conversation } label: {
                             GeminiRowLabel(title: "清空当前会话", symbol: "eraser", destructive: true, showChevron: false)
@@ -122,7 +129,7 @@ struct SettingsView: View {
                     if kind == .all { store.clearAll() } else { store.clearCurrent() }
                 }, secondaryButton: .cancel(Text("取消")))
             }
-            .sheet(item: $sharing) { ShareSheet(url: $0.url).applyAppAppearance(store.settings.appearance) }
+            .sheet(item: $sharing) { ShareSheet(url: $0.url, onFailure: { store.notice = "分享失败，请检查可用空间或换一个保存位置。" }).applyAppAppearance(store.settings.appearance) }
     }
     private func setting<T>(_ path: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(get: { store.settings[keyPath: path] }, set: { store.updateSetting(path, $0) })

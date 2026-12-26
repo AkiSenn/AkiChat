@@ -12,6 +12,7 @@ struct ConversationsView: View {
     @State private var title = ""
     @State private var sheet: ConversationSheet?
     @State private var importing = false
+    @State private var preparing = false
     private enum ConversationSheet: Identifiable {
         case rename(Conversation), share(ShareFile)
         var id: UUID {
@@ -24,6 +25,18 @@ struct ConversationsView: View {
         }
         let last = result.conversation.messages.last { $0.role != .tool && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return Text(last?.content ?? "一个新的开始")
+    }
+    private var exportMenu: some View {
+        Menu {
+            if let current = store.current {
+                Button("导出当前会话 Markdown") { export(current, json: false) }
+                Button("备份当前会话 JSON") { export(current, json: true) }
+            }
+            Button("备份全部会话 JSON") { prepare(.backup(store.exportConversations())) }
+        } label: {
+            Label(preparing ? "正在导出…" : "导出与备份", systemImage: "square.and.arrow.up")
+                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+        }.disabled(preparing).accessibilityIdentifier("history-export")
     }
     var body: some View {
         let rows = ConversationSearchResult.results(store.conversations, query: query)
@@ -48,6 +61,7 @@ struct ConversationsView: View {
                     HStack {
                         Text("最近对话").font(.caption).fontWeight(.semibold).foregroundColor(.secondary)
                         Spacer()
+                        exportMenu
                     }.padding(.top, 6).padding(.horizontal, 4)
                     ForEach(rows) { result in
                         let c = result.conversation
@@ -115,7 +129,7 @@ struct ConversationsView: View {
                 Group {
                     switch destination {
                     case .rename(let c): renameEditor(c)
-                    case .share(let file): ShareSheet(url: file.url)
+                    case .share(let file): ShareSheet(url: file.url) { store.notice = "分享失败，请检查可用空间或换一个保存位置。" }
                     }
                 }.applyAppAppearance(store.settings.appearance)
             }
@@ -134,8 +148,20 @@ struct ConversationsView: View {
         }.navigationViewStyle(StackNavigationViewStyle())
     }
     private func export(_ c: Conversation, json: Bool) {
-        let latest = store.exportConversations().first(where: { $0.id == c.id }) ?? c
-        do { sheet = .share(try ShareFile.make(data: json ? ExportService.json([latest]) : Data(ExportService.markdown(latest).utf8), ext: json ? "json" : "md")) }
-        catch { store.notice = error.localizedDescription }
+        guard let latest = store.exportConversations().first(where: { $0.id == c.id }) else {
+            store.notice = "该会话已不存在。"; return
+        }
+        prepare(json ? .backup([latest]) : .markdown(latest))
+    }
+    private func prepare(_ export: ShareFile.ChatExport) {
+        guard !preparing else { return }
+        preparing = true
+        ShareFile.prepare(export) { result in
+            preparing = false
+            switch result {
+            case .success(let file): sheet = .share(file)
+            case .failure(let error): store.notice = "导出失败，" + error.localizedDescription
+            }
+        }
     }
 }
