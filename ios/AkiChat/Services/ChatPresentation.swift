@@ -16,10 +16,11 @@ final class ChatPresentation: ObservableObject {
     @Published private(set) var rows: [MessageCell] = []
     @Published private(set) var sessionID: UUID?
     @Published private(set) var scrollRequest = 0
+    private(set) var scrollTarget: UUID?
     private var cells: [UUID: MessageCell] = [:]
     private var ids: [UUID] = []
     func select(_ id: UUID?, messages: [Message]) {
-        if sessionID != id { cells = [:]; ids = []; sessionID = id }
+        if sessionID != id { cells = [:]; ids = []; sessionID = id; requestLatest() }
         reconcile(messages)
     }
     func receive(_ messages: [Message]) {
@@ -40,7 +41,13 @@ final class ChatPresentation: ObservableObject {
         if rows.map(\.id) != visible.map(\.id) { rows = visible }
         cells = next; ids = messages.map(\.id)
     }
-    func requestLatest() { scrollRequest += 1 }
+    func consumeScrollTarget() { scrollTarget = nil }
+    func requestLatest() { scrollTarget = nil; scrollRequest += 1 }
+    func requestMessage(_ id: UUID) {
+        guard cells[id] != nil else { return }
+        scrollTarget = id
+        scrollRequest += 1
+    }
 }
 
 /// Typing is deliberately independent from AppStore.objectWillChange.

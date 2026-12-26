@@ -161,6 +161,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertEqual(retries.count, 2)
         XCTAssertTrue(app.staticTexts["Retry fixture 2"].exists)
     }
+    func testHistorySearchOpensMatchedMessageAcrossSessions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "100", "--ui-history-search"]
+        app.launch()
+        XCTAssertTrue(app.buttons["新建对话"].waitForExistence(timeout: 15))
+        app.buttons["新建对话"].tap()
+        app.buttons["会话抽屉"].tap()
+        let search = app.textFields["history-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap(); search.typeText("aurora")
+        let result = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Fixture 100", "Aurora")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        result.tap()
+        let hit = app.staticTexts["Find Aurora here"]
+        let visible = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: hit)
+        wait(for: [visible], timeout: 8)
+        XCTAssertTrue(app.buttons["返回最新消息"].exists)
+        app.buttons["返回最新消息"].tap()
+        XCTAssertTrue(app.staticTexts["History row 98"].waitForExistence(timeout: 5))
+    }
     func testHundredMessageScrollAndModelPanel() {
         let app = launch(100)
         app.scrollViews.firstMatch.swipeDown()

@@ -18,23 +18,20 @@ struct ConversationsView: View {
             switch self { case .rename(let c): return c.id; case .share(let file): return file.id }
         }
     }
-    var filtered: [Conversation] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.conversations.filter {
-            trimmed.isEmpty || $0.title.localizedCaseInsensitiveContains(trimmed) ||
-            $0.messages.contains { $0.role != .tool && $0.content.localizedCaseInsensitiveContains(trimmed) }
-        }.sorted { $0.updatedAt > $1.updatedAt }
-    }
-    private func previewText(for c: Conversation) -> String {
-        c.messages.last(where: { $0.role != .tool && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.content ?? "一个新的开始"
+    private func preview(_ result: ConversationSearchResult) -> Text {
+        if let snippet = result.snippet {
+            return Text(snippet.before) + Text(snippet.match).bold().foregroundColor(Theme.accent) + Text(snippet.after)
+        }
+        let last = result.conversation.messages.last { $0.role != .tool && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return Text(last?.content ?? "一个新的开始")
     }
     var body: some View {
-        let rows = filtered
+        let rows = ConversationSearchResult.results(store.conversations, query: query)
         return NavigationView {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     NoticeBanner()
-                    GeminiSearchBar(placeholder: "搜索标题或消息", text: $query, surface: Theme.inputFill)
+                    GeminiSearchBar(placeholder: "搜索标题或消息", text: $query, identifier: "history-search", surface: Theme.inputFill)
                     if let onCharacters = onCharacters {
                         Button(action: onCharacters) {
                             HStack(spacing: 10) {
@@ -52,9 +49,10 @@ struct ConversationsView: View {
                         Text("最近对话").font(.caption).fontWeight(.semibold).foregroundColor(.secondary)
                         Spacer()
                     }.padding(.top, 6).padding(.horizontal, 4)
-                    ForEach(rows) { c in
+                    ForEach(rows) { result in
+                        let c = result.conversation
                         let selected = c.id == store.selectedID
-                        Button { store.selectConversation(c.id); close() } label: {
+                        Button { store.selectConversation(c.id, scrollTo: result.messageID); close() } label: {
                             HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: selected ? "bubble.left.fill" : "bubble.left")
                                     .font(.system(size: 13))
@@ -62,7 +60,7 @@ struct ConversationsView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(c.title).font(.system(size: 15, weight: selected ? .semibold : .regular))
                                         .foregroundColor(.primary).lineLimit(1)
-                                    Text(previewText(for: c)).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                    preview(result).font(.caption).foregroundColor(.secondary).lineLimit(result.snippet == nil ? 1 : 2)
                                 }
                                 Spacer(minLength: 4)
                                 Text(c.updatedAt, style: .date).font(.caption2).foregroundColor(.secondary)

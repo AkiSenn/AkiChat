@@ -278,9 +278,12 @@ final class AppStore: ObservableObject {
         c.character = CharacterBinding(characterID: card.id, snapshot: card, greetingMessageID: message?.id)
         conversations.insert(c, at: 0); dirtyConversationIDs.insert(c.id); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
     }
-    func selectConversation(_ id: UUID) {
-        guard id != selectedID, conversations.contains(where: { $0.id == id }) else { return }
-        stop(); commitDraft(); selectedID = id; loadSelection(); renderRevision += 1; persist(immediate: true)
+    func selectConversation(_ id: UUID, scrollTo messageID: UUID? = nil) {
+        guard conversations.contains(where: { $0.id == id }) else { return }
+        if id != selectedID {
+            stop(); commitDraft(); selectedID = id; loadSelection(); renderRevision += 1; persist(immediate: true)
+        }
+        if let messageID = messageID { chat.requestMessage(messageID) }
     }
     func selectProvider(_ id: UUID) { guard !isGenerating else { return }; mutate(messagesChanged: false) { $0.providerID = id; $0.options.modelID = nil }; persist() }
     func selectModel(providerID: UUID, modelID: String) {

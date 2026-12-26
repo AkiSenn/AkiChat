@@ -38,6 +38,10 @@ extension AppStore {
         if count == 4 {
             for i in messages.indices { messages[i].content = "Retry fixture " + String(i) }
         }
+        if args.contains("--ui-history-search"), count == 100 {
+            for i in messages.indices { messages[i].content = "History row " + String(i) }
+            messages[14].content = "Find Aurora here"
+        }
         if count == 500 {
             messages[count - 1].content += "\n\n```swift\n" + (0..<500).map { "let longCodeLine\($0) = \($0) // synthetic fixture" }.joined(separator: "\n") + "\n```"
         }

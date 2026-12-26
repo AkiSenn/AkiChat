@@ -77,6 +77,27 @@ final class PerformanceRegressionTests: XCTestCase {
         }, evaluatedWith: nil)
         wait(for: [saved], timeout: 3); withExtendedLifetime(sink) {}
     }
+    func testHistorySearchPrefersNewestVisibleMatchAndPreservesOrdering() throws {
+        let messages = [Message(role: .user, content: "older aurora"),
+                        Message(role: .assistant, content: String(repeating: "🌌", count: 120) + "看 Aurora 夜空"),
+                        Message(role: .tool, content: "secret aurora"),
+                        Message(role: .user, content: "unrelated")]
+        var history = Conversation(title: "history", providerID: Provider.deepSeek.id, messages: messages)
+        history.updatedAt = .distantPast
+        let title = Conversation(title: "Aurora notes", providerID: Provider.deepSeek.id)
+        let rows = ConversationSearchResult.results([history, title], query: " aurora ")
+        XCTAssertEqual(rows.map { $0.id }, [title.id, history.id])
+        XCTAssertNil(rows.first?.messageID)
+        let hit = try XCTUnwrap(rows.last)
+        XCTAssertEqual(hit.messageID, messages[1].id)
+        XCTAssertEqual(hit.snippet?.match, "Aurora")
+        XCTAssertTrue(hit.snippet?.before.hasPrefix("…") == true)
+        XCTAssertTrue(hit.snippet?.after.contains("夜空") == true)
+        XCTAssertTrue(ConversationSearchResult.results([history], query: "secret").isEmpty)
+        let all = ConversationSearchResult.results([history, title], query: "  ")
+        XCTAssertEqual(all.map { $0.id }, [title.id, history.id])
+        XCTAssertTrue(all.allSatisfy { $0.snippet == nil })
+    }
     func testReselectKeepsStreamAndSwitchRejectsLateEvents() throws {
         let db = try LocalDatabase(inMemory: true)
         var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString
@@ -91,11 +112,17 @@ final class PerformanceRegressionTests: XCTestCase {
         store.setDraft("question"); store.send()
         sender.update?(ChatSnapshot(content: "partial"))
         store.setDraft("next question")
-        store.selectConversation(active)
+        let hit = try XCTUnwrap(store.messages.first?.id)
+        store.selectConversation(active, scrollTo: hit)
+        XCTAssertEqual(store.chat.scrollTarget, hit)
+        let request = store.chat.scrollRequest
+        store.selectConversation(active, scrollTo: hit)
+        XCTAssertGreaterThan(store.chat.scrollRequest, request)
         XCTAssertTrue(store.isGenerating); XCTAssertFalse(sender.cancelled)
         sender.update?(ChatSnapshot(content: "continued"))
         XCTAssertEqual(store.chat.rows.last?.message.content, "continued")
         store.selectConversation(other)
+        XCTAssertNil(store.chat.scrollTarget)
         XCTAssertTrue(sender.cancelled); XCTAssertFalse(store.isGenerating)
         sender.update?(ChatSnapshot(content: "late"))
         sender.finish?(.success(ChatSnapshot(content: "late")))
