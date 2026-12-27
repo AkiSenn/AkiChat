@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import Foundation
 import CoreFoundation
 @testable import AkiChat
@@ -13,6 +14,29 @@ final class StateOptimizationBenchmarks: XCTestCase {
     private func flush(_ store: AppStore) {
         let done = expectation(description: "flush")
         store.flushPersistence { done.fulfill() }; wait(for: [done], timeout: 3)
+    }
+    func testLongChatSwitchAndSnapshotLookup() {
+        let history = (0..<1000).map { Message(role: $0.isMultiple(of: 2) ? .user : .assistant, content: "正文 \($0)") }
+        let tail = Message(role: .assistant, content: "", state: .generating)
+        let stream = history + [tail]
+        let sessions = [history, Array(history.reversed())]
+        XCTAssertNil(ChatRun.activeIndex(in: stream, id: history[1].id))
+        let old = PreviousPresentation(), current = ChatPresentation()
+        for trial in 0..<5 {
+            var previous = 0, optimized = 0
+            func legacyLookup() { for _ in 0..<200 { previous += stream.firstIndex { $0.id == tail.id } ?? -1 } }
+            func newLookup() { for _ in 0..<200 { optimized += ChatRun.activeIndex(in: stream, id: tail.id) ?? -1 } }
+            func legacySwitch() { for i in 0..<8 { old.select(UUID(), messages: sessions[i % 2]) } }
+            func newSwitch() { for i in 0..<8 { current.select(UUID(), messages: sessions[i % 2]) } }
+            let reverse = trial.isMultiple(of: 2)
+            let a = elapsed(reverse ? newLookup : legacyLookup)
+            let b = elapsed(reverse ? legacyLookup : newLookup)
+            let c = elapsed(reverse ? newSwitch : legacySwitch)
+            let d = elapsed(reverse ? legacySwitch : newSwitch)
+            XCTAssertEqual(previous, 200000); XCTAssertEqual(optimized, previous)
+            XCTAssertEqual(old.rows.map(\.id), current.rows.map(\.id))
+            print("CHAT_PERF trial=\(trial) lookupOldMS=\(reverse ? b : a) lookupNewMS=\(reverse ? a : b) switchOldMS=\(reverse ? d : c) switchNewMS=\(reverse ? c : d)")
+        }
     }
     func testCompareModelSwitchStateWork() throws {
         for count in [100, 500] {
@@ -99,4 +123,35 @@ final class StateOptimizationBenchmarks: XCTestCase {
         try report(["case": "draft-save", "legacyRecords": 4, "optimizedRecords": db.writes.count,
                     "legacyEncodedBytes": draftBaseline, "optimizedEncodedBytes": db.writes.reduce(0) { $0 + $1.bytes }])
     }
+}
+
+// Frozen selection path from 8ac4bfc for same-run comparison, test target only.
+private final class PreviousPresentation: ObservableObject {
+    #if DEBUG
+    private(set) var reconciliationCount = 0
+    #endif
+    @Published private(set) var rows: [MessageCell] = []
+    @Published private(set) var sessionID: UUID?
+    @Published private(set) var scrollRequest = 0
+    private(set) var scrollTarget: UUID?
+    private var cells: [UUID: MessageCell] = [:]
+    private var ids: [UUID] = []
+    func select(_ id: UUID?, messages: [Message]) {
+        if sessionID != id { cells = [:]; ids = []; sessionID = id; requestLatest() }
+        reconcile(messages)
+    }
+    func reconcile(_ messages: [Message]) {
+        #if DEBUG
+        reconciliationCount += 1
+        #endif
+        var next: [UUID: MessageCell] = [:]
+        for message in messages where message.role != .tool {
+            let cell = cells[message.id] ?? MessageCell(message)
+            cell.update(message); next[message.id] = cell
+        }
+        let visible = messages.filter { $0.role != .tool }.compactMap { next[$0.id] }
+        if rows.map(\.id) != visible.map(\.id) { rows = visible }
+        cells = next; ids = messages.map(\.id)
+    }
+    func requestLatest() { scrollTarget = nil; scrollRequest += 1 }
 }

@@ -18,13 +18,14 @@ final class ChatPresentation: ObservableObject {
     @Published private(set) var scrollRequest = 0
     private(set) var scrollTarget: UUID?
     private var cells: [UUID: MessageCell] = [:]
-    private var ids: [UUID] = []
+    private var messageCount = 0
+    private var tailID: UUID?
     func select(_ id: UUID?, messages: [Message]) {
-        if sessionID != id { cells = [:]; ids = []; sessionID = id; requestLatest() }
+        if sessionID != id { cells = [:]; sessionID = id; requestLatest() }
         reconcile(messages)
     }
     func receive(_ messages: [Message]) {
-        if messages.count == ids.count, let last = messages.last, last.id == ids.last, let cell = cells[last.id] {
+        if messages.count == messageCount, let last = messages.last, last.id == tailID, let cell = cells[last.id] {
             cell.update(last)
         } else { reconcile(messages) }
     }
@@ -33,13 +34,26 @@ final class ChatPresentation: ObservableObject {
         reconciliationCount += 1
         #endif
         var next: [UUID: MessageCell] = [:]
+        var visible: [MessageCell] = []
+        next.reserveCapacity(messages.count)
+        visible.reserveCapacity(messages.count)
+        var changed = false
         for message in messages where message.role != .tool {
-            let cell = cells[message.id] ?? MessageCell(message)
-            cell.update(message); next[message.id] = cell
+            let cell: MessageCell
+            if let existing = cells[message.id] {
+                existing.update(message)
+                cell = existing
+            } else {
+                cell = MessageCell(message)
+            }
+            if !changed && (visible.count >= rows.count || rows[visible.count] !== cell) { changed = true }
+            visible.append(cell)
+            next[message.id] = cell
         }
-        let visible = messages.filter { $0.role != .tool }.compactMap { next[$0.id] }
-        if rows.map(\.id) != visible.map(\.id) { rows = visible }
-        cells = next; ids = messages.map(\.id)
+        cells = next
+        messageCount = messages.count
+        tailID = messages.last?.id
+        if changed || rows.count != visible.count { rows = visible }
     }
     func consumeScrollTarget() { scrollTarget = nil }
     func requestLatest() { scrollTarget = nil; scrollRequest += 1 }

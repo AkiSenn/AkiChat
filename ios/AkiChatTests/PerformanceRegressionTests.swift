@@ -7,8 +7,8 @@ final class PerformanceRegressionTests: XCTestCase {
     private func history(_ count: Int) -> [Message] {
         (0..<count).map { Message(role: $0.isMultiple(of: 2) ? .user : .assistant, content: "消息 \($0) · **Markdown**\n\n```swift\nlet value = \($0)\n```", state: .complete) }
     }
-    func testHundredAndFiveHundredRowsKeepIdentityDuringStreaming() {
-        for count in [100, 500] {
+    func testLongHistoryRowsKeepIdentityDuringStreaming() {
+        for count in [100, 500, 1000] {
             let presentation = ChatPresentation()
             var messages = history(count)
             messages.append(Message(role: .assistant, content: "", state: .generating))
@@ -165,6 +165,36 @@ final class PerformanceRegressionTests: XCTestCase {
         sender.finish?(.success(ChatSnapshot(content: "replacement")))
         XCTAssertEqual(store.messages.map(\.content), [original[0].content, "replacement"])
         XCTAssertEqual(store.draft, "unsent")
+    }
+    func testColdStreamCoalescesBeforeFirstRenderAndFinishesWithLatestText() {
+        let document = MarkdownDocument()
+        let done = expectation(description: "latest Markdown")
+        let source = String(repeating: "中文 **段落**\n\n", count: 80)
+        let final = source + "尾部 60"
+        let expected = MarkdownParser.blocks(final)
+        let sink = document.$blocks.dropFirst().sink { if $0 == expected { done.fulfill() } }
+        // Synchronous burst on main: no background render can publish during the loop.
+        for i in 1...60 { document.load(source + "尾部 \(i)", cacheResult: false, streaming: true) }
+        print("CHAT_PERF coldBurst=60 submissionsBeforePublish=\(document.parseSubmissions)")
+        XCTAssertEqual(document.parseSubmissions, 1)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(document.parseSubmissions, 2)
+        document.load(final)
+        XCTAssertEqual(document.blocks, expected)
+        withExtendedLifetime(sink) {}
+    }
+    func testSwitchBetweenImportedCopiesReplacesRowsWithSharedMessageIDs() {
+        let presentation = ChatPresentation()
+        var original = history(1000)
+        presentation.select(UUID(), messages: original)
+        weak var oldRow = presentation.rows.first
+        original[0].content = "edited copy"
+        presentation.select(UUID(), messages: original)
+        XCTAssertNil(oldRow)
+        XCTAssertEqual(presentation.rows.first?.message.content, "edited copy")
+        original.append(Message(role: .tool, content: "hidden"))
+        presentation.receive(original)
+        XCTAssertEqual(presentation.rows.count, 1000)
     }
     func testMarkdownParsesOffMainAndDiscardsObsoleteResult() {
         let document = MarkdownDocument(parser: { source in

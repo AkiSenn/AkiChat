@@ -134,6 +134,10 @@ final class MarkdownDocument: ObservableObject {
     @Published private(set) var blocks: [MarkdownBlock] = []
     private var request = UUID()
     private var requestedSource: String?
+    private var renderedRequest: UUID?
+    #if DEBUG
+    private(set) var parseSubmissions = 0
+    #endif
     private var pending: BlockOperation?
     private var throttleWork: DispatchWorkItem?
     private var lastStreamRender = Date.distantPast
@@ -143,8 +147,9 @@ final class MarkdownDocument: ObservableObject {
         if streaming {
             guard source != requestedSource else { return }
             let elapsed = Date().timeIntervalSince(lastStreamRender)
-            if elapsed >= 0.30 || blocks.isEmpty {
+            if elapsed >= 0.30 {
                 throttleWork?.cancel(); throttleWork = nil
+                latestStreamSource = nil
                 lastStreamRender = Date()
                 runParse(source, cacheResult: false)
             } else if throttleWork == nil {
@@ -152,7 +157,10 @@ final class MarkdownDocument: ObservableObject {
                     guard let self = self else { return }
                     self.throttleWork = nil
                     self.lastStreamRender = Date()
-                    if let latest = self.latestStreamSource { self.runParse(latest, cacheResult: false) }
+                    if let latest = self.latestStreamSource {
+                        self.latestStreamSource = nil
+                        self.runParse(latest, cacheResult: false)
+                    }
                 }
                 latestStreamSource = source
                 throttleWork = work
@@ -163,7 +171,7 @@ final class MarkdownDocument: ObservableObject {
             return
         }
         throttleWork?.cancel(); throttleWork = nil; latestStreamSource = nil
-        if source == requestedSource && !blocks.isEmpty {
+        if renderedRequest == request && source == requestedSource {
             if cacheResult && Self.cache.object(forKey: source as NSString) == nil {
                 Self.cache.setObject(Entry(blocks), forKey: source as NSString, cost: source.utf8.count * 3)
             }
@@ -175,7 +183,10 @@ final class MarkdownDocument: ObservableObject {
     private func runParse(_ source: String, cacheResult: Bool) {
         pending?.cancel()
         requestedSource = source; let token = UUID(); request = token
-        if cacheResult, let cached = Self.cache.object(forKey: source as NSString) { blocks = cached.blocks; return }
+        if cacheResult, let cached = Self.cache.object(forKey: source as NSString) { renderedRequest = token; blocks = cached.blocks; return }
+        #if DEBUG
+        parseSubmissions += 1
+        #endif
         let operation = BlockOperation()
         let parser = parser
         operation.addExecutionBlock { [weak self, weak operation] in
@@ -183,7 +194,11 @@ final class MarkdownDocument: ObservableObject {
             let blocks = parser(source)
             guard operation?.isCancelled == false else { return }
             if cacheResult { Self.cache.setObject(Entry(blocks), forKey: source as NSString, cost: source.utf8.count * 3) }
-            DispatchQueue.main.async { [weak self] in if self?.request == token { self?.blocks = blocks } }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.request == token else { return }
+                self.renderedRequest = token
+                self.blocks = blocks
+            }
         }
         pending = operation; Self.queue.addOperation(operation)
     }

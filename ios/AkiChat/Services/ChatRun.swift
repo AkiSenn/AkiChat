@@ -96,16 +96,15 @@ final class ChatRun: Cancellable {
             conversation.messages.append(message); publish("正在生成")
             let client = senderFactory(); sender = client
             client.send(request, stream: settings.streaming && provider.supportsStreaming, onUpdate: { [weak self] snapshot in
-                guard let self = self, !self.terminal else { return }
-                self.apply(snapshot, to: message.id); self.publish(snapshot.content.isEmpty && !snapshot.reasoning.isEmpty ? "正在思考" : "正在生成")
+                guard let self = self, !self.terminal, let i = Self.activeIndex(in: self.conversation.messages, id: message.id) else { return }
+                self.apply(snapshot, at: i); self.publish(snapshot.content.isEmpty && !snapshot.reasoning.isEmpty ? "正在思考" : "正在生成")
             }, completion: { [weak self] result in
-                guard let self = self, !self.terminal else { return }
+                guard let self = self, !self.terminal, let i = Self.activeIndex(in: self.conversation.messages, id: message.id) else { return }
                 self.sender = nil
                 switch result {
                 case .failure(let error): self.fail(error)
                 case .success(let snapshot):
-                    self.apply(snapshot, to: message.id)
-                    guard let i = self.conversation.messages.firstIndex(where: { $0.id == message.id }) else { return }
+                    self.apply(snapshot, at: i)
                     self.conversation.messages[i].state = .complete
                     if !snapshot.toolCalls.isEmpty {
                         guard !self.definitions.isEmpty, snapshot.toolCalls.count <= 4,
@@ -152,8 +151,14 @@ final class ChatRun: Cancellable {
             }
         }
     }
-    private func apply(_ snapshot: ChatSnapshot, to id: UUID) {
-        guard let i = conversation.messages.firstIndex(where: { $0.id == id }) else { return }
+    // Each request appends its own assistant row before sending. An older tool
+    // round must never update the current tail or clear the new sender.
+    static func activeIndex(in messages: [Message], id: UUID) -> Int? {
+        guard let i = messages.indices.last, messages[i].id == id,
+              messages[i].state == .generating, messages[i].role == .assistant else { return nil }
+        return i
+    }
+    private func apply(_ snapshot: ChatSnapshot, at i: Int) {
         let prefix = activeAssistantPrefix
         conversation.messages[i].content = (prefix.isEmpty || snapshot.content.isEmpty) ? snapshot.content : (prefix + snapshot.content)
         conversation.messages[i].reasoning = snapshot.reasoning

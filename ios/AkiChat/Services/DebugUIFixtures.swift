@@ -7,7 +7,7 @@ extension AppStore {
     static func uiFixtureDatabase() throws -> LocalDatabase? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: "--ui-fixture"), args.indices.contains(index + 1),
-              let count = Int(args[index + 1]), [0, 4, 100, 500].contains(count) else { return nil }
+              let count = Int(args[index + 1]), [0, 4, 100, 500, 1000].contains(count) else { return nil }
         let db = try LocalDatabase(inMemory: true)
         var deepSeek = Provider.deepSeek
         if args.contains("--ui-search-credential") {
@@ -38,7 +38,7 @@ extension AppStore {
         if count == 4 {
             for i in messages.indices { messages[i].content = "Retry fixture " + String(i) }
         }
-        if args.contains("--ui-history-search"), count == 100 {
+        if args.contains("--ui-history-search"), count == 1000 {
             for i in messages.indices { messages[i].content = "History row " + String(i) }
             messages[14].content = "Find Aurora here"
         }
