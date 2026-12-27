@@ -13,6 +13,7 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
     private let worker = DispatchQueue(label: "app.akichat.transport", qos: .userInitiated)
     private var session: URLSession?
     private var task: URLSessionDataTask?
+    private var decoder = WireDecoder(.chat)
     private var parser = SSEParser()
     private var buffer = Data()
     private var snapshot = ChatSnapshot()
@@ -31,11 +32,12 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
     private var onUpdate: ((ChatSnapshot) -> Void)?
     private var onCompletion: ((Result<ChatSnapshot, Error>) -> Void)?
     // Inject URLProtocol through configuration in tests. Never log request headers or body.
-    func start(request: URLRequest, stream: Bool, configuration: URLSessionConfiguration = .ephemeral,
+    func start(request: URLRequest, wire: ChatWire = .chat, stream: Bool, configuration: URLSessionConfiguration = .ephemeral,
                onUpdate: @escaping (ChatSnapshot) -> Void,
                completion: @escaping (Result<ChatSnapshot, Error>) -> Void) {
         worker.async {
             guard !self.terminal, self.session == nil else { return }
+            self.decoder = WireDecoder(wire)
             self.stream = stream; self.onUpdate = onUpdate; self.onCompletion = completion
             self.originalRequest = request
             configuration.timeoutIntervalForRequest = request.timeoutInterval
@@ -88,9 +90,17 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         do {
             if stream {
                 try parser.feed(data) { event in
-                    if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { sawDone = true; return }
                     guard !sawDone else { return }
-                    try consume(ChatEnvelope.decode(Data(event.utf8)))
+                    if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
+                        guard decoder.wire == .chat else { throw AppError.interrupted }
+                        sawDone = true; return
+                    }
+                    if decoder.wire == .chat { try consume(ChatEnvelope.decode(Data(event.utf8))) }
+                    else {
+                        dirty = true
+                        try decoder.consume(Data(event.utf8), streaming: true, snapshot: &snapshot)
+                        sawDone = decoder.ended
+                    }
                 }
                 if sawDone { completeSuccess(); task?.cancel() }
             } else {
@@ -104,11 +114,13 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         if let error = error { complete(.failure(error)); return }
         do {
             if stream {
+                guard decoder.wire == .chat else { throw AppError.interrupted }
                 for event in try parser.finish() {
                     if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { sawDone = true }
                 }
                 guard sawDone || sawFinish else { throw AppError.interrupted }
-            } else { try consume(ChatEnvelope.decode(buffer)) }
+            } else if decoder.wire == .chat { try consume(ChatEnvelope.decode(buffer)) }
+            else { try decoder.consume(buffer, streaming: false, snapshot: &snapshot) }
             completeSuccess()
         } catch { complete(.failure(error)) }
     }

@@ -13,6 +13,7 @@ struct WorkBuddyOptions: Codable, Equatable {
 }
 
 struct ProviderOptions: Codable, Equatable {
+    var wire: ChatWire?
     var chatPath = "/chat/completions"
     var modelsPath = "/models"
     var timeout: Double = 120
@@ -84,7 +85,7 @@ struct ModelRecord: Codable, Identifiable, Equatable {
     func apply(to base: Provider) -> Provider {
         var result = base
         result.modelID = id; result.displayName = name
-        result.supportsVision = overrides.vision ?? discovered.vision ?? false
+        result.supportsVision = overrides.vision ?? discovered.vision ?? (base.wire == .chat ? false : base.supportsVision)
         result.supportsThinking = overrides.thinking ?? discovered.thinking ?? false
         result.supportsStreaming = overrides.streaming ?? discovered.streaming ?? base.supportsStreaming
         var options = result.options
@@ -115,7 +116,7 @@ struct ModelRecord: Codable, Identifiable, Equatable {
             options.workBuddy = hub
         }
         result.options = options
-        return result
+        return result.effectiveProfile
     }
 }
 struct ModelCatalog: Codable, Identifiable {

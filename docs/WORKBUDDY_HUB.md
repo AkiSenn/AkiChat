@@ -5,7 +5,7 @@
 ## 配置与切换
 
 1. 在 Hub 管理面板创建并启用网关 API Key，确认 Key 的区域、账号出口和模型白名单。
-2. AkiChat → 设置 → 模型与 API Key → 添加 WorkBuddy2API Hub。
+2. AkiChat → 设置 → 模型与 API Key → 添加 API 服务商，填写网关名称，选择 OpenAI Chat Completions（普通聊天）。
 3. 填入 `https://example.com/v1` 或按账号定址的 `https://example.com/u/<ref>/v1`，填写网关 Key。Chat 路径 `/chat/completions`，Models 路径 `/models`。不改写网关返回的模型 ID：例如 `deepseek-v4.1-flash` 不是官方的 `deepseek-flash`。
 4. 保存地址和 Key 后自动获取模型；点击顶部模型名，在同一面板按 Provider 分组搜索、收藏和选择。选择会更新下一请求的地址、Key、模型、能力和参数。生成过程中禁止切换。
 5. 模型库可刷新、手动添加、覆盖能力和预算；手动模型与自动模型共存。404/405/空列表/鉴权失败均保留上次目录与手动模型。目录中出现不代表当前 Key 一定有调用权限。

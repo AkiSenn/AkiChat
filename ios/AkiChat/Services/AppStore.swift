@@ -55,9 +55,9 @@ final class AppStore: ObservableObject {
         guard let base = providers.first(where: { $0.id == current?.providerID }) else { provider = nil; return }
         let id = current?.options.modelID ?? base.modelID
         if let matched = models(for: base.id).first(where: { $0.id == id }) {
-            provider = matched.apply(to: base)
+            provider = matched.apply(to: base).effectiveProfile
         } else if !id.isEmpty && id == base.modelID {
-            provider = base
+            provider = base.effectiveProfile
         } else {
             provider = nil
         }
@@ -81,7 +81,7 @@ final class AppStore: ObservableObject {
             }
             // Decode everything before enabling writes; never overwrite an unreadable store.
             let loadedProviders = try db.load("providers.v1", as: [Provider].self)
-            let normalizedProviders = (loadedProviders ?? [.deepSeek, .openAI]).map(ProviderNaming.normalize)
+            let normalizedProviders = (loadedProviders ?? [.deepSeek, .openAI]).map { ProviderNaming.normalize($0).migratedProtocol() }
             providers = normalizedProviders
             let loadedCatalogs = try db.load("catalogs.v2", as: [ModelCatalog].self)
             catalogs = loadedCatalogs ?? []
@@ -187,7 +187,7 @@ final class AppStore: ObservableObject {
     var searchProviders: [Provider] {
         providers.filter {
             let trimmed = $0.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard $0.kind == .deepSeek, let url = URL(string: trimmed) else { return false }
+            guard $0.kind == .deepSeek, $0.wire == .chat, let url = URL(string: trimmed) else { return false }
             return url.scheme?.lowercased() == "https" && url.host?.lowercased() == "api.deepseek.com"
         }
     }
@@ -420,7 +420,7 @@ final class AppStore: ObservableObject {
         guard let p = providers.first(where: { $0.id == id }), !refreshingModels.contains(id) else { return }
         if onlyIfNeeded && (catalogs.first(where: { $0.id == id })?.syncedAt != nil || (try? KeychainStore.read(p.apiKeyReference)) == nil) { return }
         do {
-            let request = try JSONHTTPClient.request(url: Endpoint.url(p.baseURL, path: p.options.modelsPath, allowLANHTTP: p.kind == .workBuddy && (p.options.workBuddy?.allowLANHTTP ?? false)), key: KeychainStore.read(p.apiKeyReference) ?? "", timeout: p.options.timeout, headers: p.customHeaders)
+            let request = try p.apiRequest(key: KeychainStore.read(p.apiKeyReference) ?? "", models: true)
             let client = JSONHTTPClient(); modelRequests[id] = client; refreshingModels.insert(id); modelIssues[id] = nil
             client.start(request, configuration: modelConfiguration()) { [weak self] result in
                 guard let self = self, self.modelRequests[id] === client else { return }
@@ -498,7 +498,7 @@ final class AppStore: ObservableObject {
     }
     private func validateReadyToSend(hasImages: Bool) throws {
         guard let p = provider, !p.modelID.isEmpty else { throw AppError.validation("请先选择模型") }
-        _ = try JSONHTTPClient.request(url: Endpoint.chatURL(p.baseURL, path: p.options.chatPath, allowLANHTTP: p.kind == .workBuddy && (p.options.workBuddy?.allowLANHTTP ?? false)), key: KeychainStore.read(p.apiKeyReference) ?? "")
+        _ = try p.apiRequest(key: KeychainStore.read(p.apiKeyReference) ?? "")
         if hasImages && !p.supportsVision { throw AppError.validation("当前模型不支持图片，请切换模型或移除附件。") }
     }
     func send() {
@@ -675,9 +675,8 @@ final class AppStore: ObservableObject {
         value.modelID = value.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         value.displayName = value.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.displayName.isEmpty { value.displayName = value.modelID }
-        let allowLAN = value.kind == .workBuddy && (value.options.workBuddy?.allowLANHTTP ?? false)
-        _ = try Endpoint.chatURL(value.baseURL, path: value.options.chatPath, allowLANHTTP: allowLAN)
-        _ = try Endpoint.url(value.baseURL, path: value.options.modelsPath, allowLANHTTP: allowLAN)
+        _ = try value.endpoint()
+        _ = try value.endpoint(models: true)
         guard !value.name.isEmpty else { throw AppError.validation("请填写服务商名称") }
         guard value.customHeaders.allSatisfy({ RequestBuilder.safeHeader($0.key) && !$0.value.contains("\r") && !$0.value.contains("\n") }) else { throw AppError.validation("自定义 Header 只能包含非敏感字段，且不能换行") }
         guard database != nil else { throw AppError.storage("数据库不可用，无法保存配置") }

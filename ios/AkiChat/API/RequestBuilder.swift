@@ -83,6 +83,8 @@ enum RequestBuilder {
         guard !provider.modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AppError.validation("模型 ID 不能为空")
         }
+        if provider.wire != .chat && !tools.isEmpty { throw AppError.validation("此协议暂不支持工具调用。") }
+        let provider = provider.effectiveProfile
         var messages: [[String: Any]] = []
         let useTools = !tools.isEmpty && provider.options.supportsTools
         let plan = try ContextManager.plan(provider: provider, conversation: conversation, settings: settings, tools: useTools)
@@ -132,43 +134,41 @@ enum RequestBuilder {
         let prefix = usePrefix && !useTools && conversation.options.prefixEnabled && provider.options.supportsPrefix && provider.kind == .deepSeek && !conversation.options.assistantPrefix.isEmpty
         if prefix { messages.append(["role": "assistant", "content": conversation.options.assistantPrefix, "prefix": true]) }
         var body: [String: Any] = ["model": provider.modelID, "messages": messages, "stream": stream]
-        let officialOpenAI = provider.kind == .openAI && requestHost(provider.baseURL) == "api.openai.com"
-        body[provider.options.tokenLimitField?.rawValue ?? (officialOpenAI ? "max_completion_tokens" : "max_tokens")] = plan.outputBudget
-        if useTools { body["tools"] = tools; body["tool_choice"] = "auto" }
-        if provider.kind == .deepSeek && provider.supportsThinking {
-            body["thinking"] = ["type": conversation.thinking ? "enabled" : "disabled"]
-            if conversation.thinking { body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation) }
+        if provider.wire == .chat {
+            let officialOpenAI = provider.kind == .openAI && requestHost(provider.baseURL) == "api.openai.com"
+            body[provider.options.tokenLimitField?.rawValue ?? (officialOpenAI ? "max_completion_tokens" : "max_tokens")] = plan.outputBudget
+            if useTools { body["tools"] = tools; body["tool_choice"] = "auto" }
+            if provider.kind == .deepSeek && provider.supportsThinking {
+                body["thinking"] = ["type": conversation.thinking ? "enabled" : "disabled"]
+                if conversation.thinking { body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation) }
+            }
+            if provider.kind == .workBuddy && provider.supportsThinking {
+                body["reasoning_effort"] = HubReasoning.resolve(provider: provider, conversation: conversation)
+                // The Hub accepts the standard reasoning_effort field; never send DeepSeek's thinking object.
+            }
+            if provider.kind == .openAI && provider.supportsThinking {
+                // Standard effort is opt-in through declared model metadata; never send DeepSeek's thinking object.
+                body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation)
+            }
+            let sampling = provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && !officialOpenAI)
+            if sampling && !(provider.kind == .deepSeek && provider.supportsThinking && conversation.thinking) {
+                body["temperature"] = min(2, max(0, settings.temperature))
+            }
+            if sampling && !(provider.kind == .deepSeek && !conversation.thinking && provider.modelID == "deepseek-flash") {
+                let clampedTopP = min(1.0, max(0.01, settings.topP))
+                body["top_p"] = provider.kind == .deepSeek && conversation.thinking ? max(0.95, clampedTopP) : clampedTopP
+            }
+            if stream && provider.requestsStreamingUsage { body["stream_options"] = ["include_usage": true] }
+        } else {
+            body = try provider.wire.body(provider: provider, history: messages, limit: plan.outputBudget,
+                                          stream: stream, conversation: conversation, settings: settings)
         }
-        if provider.kind == .workBuddy && provider.supportsThinking {
-            body["reasoning_effort"] = HubReasoning.resolve(provider: provider, conversation: conversation)
-            // The Hub accepts the standard reasoning_effort field; never send DeepSeek's thinking object.
-        }
-        if provider.kind == .openAI && provider.supportsThinking {
-            // Standard effort is opt-in through declared model metadata; never send DeepSeek's thinking object.
-            body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation)
-        }
-        let sampling = provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && !officialOpenAI)
-        if sampling && !(provider.kind == .deepSeek && provider.supportsThinking && conversation.thinking) {
-            body["temperature"] = min(2, max(0, settings.temperature))
-        }
-        if sampling && !(provider.kind == .deepSeek && !conversation.thinking && provider.modelID == "deepseek-flash") {
-            let clampedTopP = min(1.0, max(0.01, settings.topP))
-            body["top_p"] = provider.kind == .deepSeek && conversation.thinking ? max(0.95, clampedTopP) : clampedTopP
-        }
-        if stream && provider.requestsStreamingUsage { body["stream_options"] = ["include_usage": true] }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         guard data.count <= 48 * 1024 * 1024 else { throw AppError.validation("请求体超过 48 MiB，请减少上下文或图片。") }
-        var request = URLRequest(url: try Endpoint.chatURL(provider.baseURL, path: provider.options.chatPath, beta: prefix,
-            allowLANHTTP: provider.kind == .workBuddy && (provider.options.workBuddy?.allowLANHTTP ?? false)))
-        request.httpMethod = "POST"
-        request.timeoutInterval = min(300, max(10, provider.options.timeout))
+        if provider.wire == .messages && data.count > 32 * 1024 * 1024 { throw AppError.validation("Messages 请求超过 32 MiB，请减少图片或上下文。") }
+        var request = try provider.apiRequest(key: trimmedKey, beta: prefix)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
-        for (name, value) in provider.customHeaders {
-            guard safeHeader(name), !value.contains("\n"), !value.contains("\r") else { throw AppError.validation("自定义 Header 非法，敏感 Header 必须使用密钥管理。") }
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = data
         return request
     }

@@ -99,8 +99,8 @@ private struct ProviderModelSection: View {
     private func modelRow(_ model: ModelRecord, selected: Bool) -> some View {
         let displayTitle = model.name == ProviderNaming.legacyFlashName ? model.id : model.name
         let vision = model.overrides.vision ?? model.discovered.vision ?? false
-        let thinking = model.overrides.thinking ?? model.discovered.thinking ?? false
-        let tools = model.overrides.tools ?? model.discovered.tools ?? false
+        let thinking = provider.wire != .messages && (model.overrides.thinking ?? model.discovered.thinking ?? false)
+        let tools = provider.wire == .chat && (model.overrides.tools ?? model.discovered.tools ?? false)
         let contextLabel = formattedContext(model.contextWindowOverride ?? model.contextWindow)
         return HStack(spacing: 6) {
             Button {

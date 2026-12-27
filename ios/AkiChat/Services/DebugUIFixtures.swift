@@ -4,7 +4,7 @@ import UIKit
 
 // Keep a synthetic request open until the UI test taps Stop. Never contact a provider.
 final class PendingFixtureSender: ChatRequestSending {
-    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void,
+    func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void,
               completion: @escaping (Result<ChatSnapshot, Error>) -> Void) {
         onUpdate(ChatSnapshot(content: "Fixture partial"))
     }

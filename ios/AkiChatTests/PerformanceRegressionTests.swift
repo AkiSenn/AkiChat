@@ -370,6 +370,6 @@ private final class PerformanceSender: ChatRequestSending {
     var finish: ((Result<ChatSnapshot, Error>) -> Void)?
     var cancelled = false
     var requests = 0
-    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { requests += 1; update = onUpdate; finish = completion }
+    func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { requests += 1; update = onUpdate; finish = completion }
     func cancel() { cancelled = true }
 }

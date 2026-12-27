@@ -21,7 +21,7 @@ struct ProvidersView: View {
                         Button { editing = p } label: {
                             GeminiRowLabel(
                                 title: p.name,
-                                subtitle: p.modelID.isEmpty ? "尚未选择默认模型 · 点击配置地址与密钥" : "默认模型 · " + p.modelID,
+                                subtitle: p.needsProtocolChoice ? "请确认协议类型及路径" : p.modelID.isEmpty ? "尚未选择默认模型 · 点击配置地址与密钥" : "默认模型 · " + p.modelID,
                                 symbol: "server.rack"
                             )
                         }.buttonStyle(PlainButtonStyle())
@@ -42,12 +42,6 @@ struct ProvidersView: View {
                         var p = Provider.openAI; p.id = UUID(); p.apiKeyReference = UUID().uuidString; editing = p
                     } label: {
                         GeminiRowLabel(title: "添加 OpenAI 预设", subtitle: "https://api.openai.com · 官方兼容格式", symbol: "sparkles")
-                    }.buttonStyle(PlainButtonStyle())
-                    GeminiDivider()
-                    Button {
-                        var p = Provider.workBuddy; p.id = UUID(); p.apiKeyReference = UUID().uuidString; editing = p
-                    } label: {
-                        GeminiRowLabel(title: "添加 WorkBuddy2API Hub", subtitle: "支持网关模型发现、推理档位与局域网", symbol: "network")
                     }.buttonStyle(PlainButtonStyle())
                 }
                 Text("每个服务商拥有独立模型目录；长按卡片可删除服务商。密钥仅保存到 Keychain。")
@@ -91,35 +85,39 @@ struct ProviderEditor: View {
             .onAppear {
                 if let data = try? JSONSerialization.data(withJSONObject: provider.customHeaders, options: [.prettyPrinted, .sortedKeys]) { headers = String(data: data, encoding: .utf8) ?? "{}" }
             }
-            .onChange(of: provider.kind) { kind in
-                guard !store.providers.contains(where: { $0.id == provider.id }) else { return }
-                var options = provider.options
-                if kind == .deepSeek {
-                    options.supportsTools = true; options.supportsPrefix = true
-                    options.tokenLimitField = nil; options.sendSamplingParameters = nil; options.workBuddy = nil
-                    options.contextWindow = max(options.contextWindow, 1048576); options.outputLimit = max(options.outputLimit, 32768)
-                    provider.requestsStreamingUsage = true
-                } else if kind == .workBuddy {
-                    options.supportsTools = true; options.supportsPrefix = false
-                    options.tokenLimitField = .maxTokens; options.sendSamplingParameters = false
-                    options.workBuddy = options.workBuddy ?? WorkBuddyOptions()
-                    provider.requestsStreamingUsage = true
-                } else {
-                    options.supportsPrefix = false; options.tokenLimitField = nil
-                    options.sendSamplingParameters = nil; options.workBuddy = nil
-                    options.contextWindow = min(options.contextWindow, 128000); options.outputLimit = min(options.outputLimit, 16384)
-                    provider.requestsStreamingUsage = false
-                }
-                provider.options = options
-            }
             .onDisappear { cancelTest() }
+    }
+    private var protocolMenu: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("协议类型").font(.caption).foregroundColor(.secondary)
+            Menu {
+                ForEach(ChatWire.allCases, id: \.self) { format in
+                    Button(format.title) { provider.chooseProtocol(format); status = "" }
+                }
+            } label: {
+                HStack {
+                    Text(provider.needsProtocolChoice ? "请选择协议" : provider.wire.title)
+                        .font(.subheadline).multilineTextAlignment(.leading)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityIdentifier("protocol-menu")
+            if provider.needsProtocolChoice {
+                Text("旧配置使用自定义路径。请确认协议，并在高级设置中检查原路径，确认前不会发出请求。").font(.caption).foregroundColor(.orange)
+            } else if provider.wire == .chat {
+                Text("DeepSeek 和 WorkBuddy 等兼容服务使用普通聊天。").font(.caption).foregroundColor(.secondary)
+            } else {
+                Text("支持文字和图片，暂不支持工具调用、自动搜索和前缀续写。").font(.caption).foregroundColor(.secondary)
+            }
+        }
     }
     private var editor: some View {
             ScrollView {
                 VStack(spacing: 16) {
                     Card {
                         field("服务商名称", text: $provider.name, id: "provider-name")
-                        field("API Base URL", text: $provider.baseURL, id: "provider-url")
+                        protocolMenu
+                    field("API Base URL", text: $provider.baseURL, id: "provider-url")
                         Text("填写名称、地址和密钥，保存后即可获取模型。支持根地址、/v1 或完整聊天路径。").font(.caption).foregroundColor(.secondary)
                         Text("API Key").font(.caption).foregroundColor(.secondary)
                         SecureField("填写密钥；编辑时留空保留", text: $key).autocapitalization(.none).disableAutocorrection(true).roundedInputStyle().accessibilityIdentifier("provider-key")
@@ -140,15 +138,9 @@ struct ProviderEditor: View {
             Text("模型可在保存后选择；以下默认值仅用于兼容旧配置。").font(.caption).foregroundColor(.secondary)
             field("默认模型 ID（可选）", text: $provider.modelID)
             field("默认模型显示名称（可选）", text: $provider.displayName)
-            field("Chat Completions 路径", text: $provider.options.chatPath)
+            field("聊天请求路径", text: $provider.options.chatPath)
             field("Models 路径", text: $provider.options.modelsPath)
-            Picker("适配方式", selection: $provider.kind) {
-                Text("OpenAI 兼容").tag(ProviderKind.openAI)
-                Text("DeepSeek 官方格式").tag(ProviderKind.deepSeek)
-                Text("WorkBuddy2API Hub").tag(ProviderKind.workBuddy)
-            }.pickerStyle(SegmentedPickerStyle())
-            Text("支持填写根地址、/v1 或完整 /chat/completions 路径。").font(.caption).foregroundColor(.secondary)
-            if provider.kind == .workBuddy {
+            if provider.wire == .chat {
                 Toggle("允许本地 HTTP（仅局域网）", isOn: Binding(
                     get: { provider.options.workBuddy?.allowLANHTTP ?? false },
                     set: { var options = provider.options; var hub = options.workBuddy ?? WorkBuddyOptions(); hub.allowLANHTTP = $0; options.workBuddy = hub; provider.options = options }
@@ -157,7 +149,6 @@ struct ProviderEditor: View {
             }
         }
         Card {
-            if provider.kind == .workBuddy { Text("填写 Hub 管理面板生成的网关 API Key；不是面板密码或上游 OAuth 凭据。").font(.caption).foregroundColor(.secondary) }
             Toggle("删除已保存密钥", isOn: $deleteKey)
             Text("密钥不会显示、导出或写入日志。API 测试将发送一条简短请求，可能产生少量费用。")
                 .font(.caption).foregroundColor(.secondary)
@@ -165,27 +156,28 @@ struct ProviderEditor: View {
         Card {
             Text("模型能力").font(.headline)
             Toggle("支持图片理解", isOn: $provider.supportsVision)
-            Toggle("支持深度思考", isOn: $provider.supportsThinking)
+            if provider.wire != .messages { Toggle("支持深度思考", isOn: $provider.supportsThinking) }
             Toggle("支持流式响应", isOn: $provider.supportsStreaming)
-            Toggle("请求流式 Token usage 扩展", isOn: $provider.requestsStreamingUsage)
-            Toggle("支持 Function Calling", isOn: $provider.options.supportsTools)
             Toggle("支持 System Prompt", isOn: $provider.options.supportsSystem)
-            Toggle("支持 Prefix Beta", isOn: $provider.options.supportsPrefix)
-            LabeledMenuRow("输出预算字段") {
-                Picker("输出预算字段", selection: $provider.options.tokenLimitField) {
-                    Text("自动适配").tag(nil as OutputTokenField?)
-                    Text("max_tokens").tag(Optional(OutputTokenField.maxTokens))
-                    Text("max_completion_tokens").tag(Optional(OutputTokenField.maxCompletionTokens))
+            if provider.wire == .chat {
+                Toggle("请求流式 Token usage 扩展", isOn: $provider.requestsStreamingUsage)
+                Toggle("支持 Function Calling", isOn: $provider.options.supportsTools)
+                Toggle("支持 Prefix Beta", isOn: $provider.options.supportsPrefix)
+                LabeledMenuRow("输出预算字段") {
+                    Picker("输出预算字段", selection: $provider.options.tokenLimitField) {
+                        Text("自动适配").tag(nil as OutputTokenField?)
+                        Text("max_tokens").tag(Optional(OutputTokenField.maxTokens))
+                        Text("max_completion_tokens").tag(Optional(OutputTokenField.maxCompletionTokens))
+                    }
                 }
             }
             Toggle("发送采样参数", isOn: Binding(get: {
                 let host = URL(string: provider.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased()
-                return provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && host != "api.openai.com")
+                return provider.options.sendSamplingParameters ?? (provider.wire == .chat && provider.kind != .workBuddy && host != "api.openai.com")
             }, set: { provider.options.sendSamplingParameters = $0 }))
             Stepper("超时：\(Int(provider.options.timeout)) 秒", value: $provider.options.timeout, in: 10...300, step: 10)
             Stepper("上下文：\(provider.options.contextWindow) tokens", value: $provider.options.contextWindow, in: 4096...1048576, step: 4096)
             Stepper("最大输出：\(provider.options.outputLimit) tokens", value: $provider.options.outputLimit, in: 256...131072, step: 256)
-            Text("Hub 发送标准 reasoning_effort，不发送 DeepSeek 私有 thinking；其他 OpenAI 兼容服务商默认不发送两者。").font(.caption).foregroundColor(.secondary)
             Text("自定义非敏感 Headers（JSON 对象）").font(.caption)
             TextEditor(text: $headers).frame(height: 80).font(.system(size: 12, design: .monospaced)).roundedInputStyle()
         }
@@ -212,7 +204,10 @@ struct ProviderEditor: View {
         result.baseURL = result.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         result.modelID = result.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         result.displayName = result.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try Endpoint.chatURL(result.baseURL, path: result.options.chatPath, allowLANHTTP: result.kind == .workBuddy && (result.options.workBuddy?.allowLANHTTP ?? false))
+        if result.wire == .chat && result.kind == .openAI && URL(string: result.baseURL)?.host?.lowercased() == "api.deepseek.com" {
+            result.kind = .deepSeek
+        }
+        _ = try result.endpoint()
         let data = Data((headers.isEmpty ? "{}" : headers).utf8)
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: String], value.keys.allSatisfy(RequestBuilder.safeHeader) else {
             throw AppError.validation("Header 必须是字符串 JSON 对象，且不得包含认证、Cookie、Key、Token 或 Secret。")
@@ -236,7 +231,7 @@ struct ProviderEditor: View {
             var p = try validated()
             let models = store.models(for: p.id)
             let selectedID = store.current?.providerID == p.id ? store.current?.options.modelID : nil
-            let testModel = p.modelID.isEmpty ? (models.first(where: { $0.id == selectedID }) ?? models.first) : models.first(where: { $0.id == p.modelID })
+            let testModel = p.modelID.isEmpty ? models.first(where: { $0.id == selectedID }) : models.first(where: { $0.id == p.modelID })
             if let model = testModel { p = model.apply(to: p) }
             let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
             let apiKey: String
@@ -249,7 +244,7 @@ struct ProviderEditor: View {
             let request = try RequestBuilder.make(provider: p, key: apiKey, conversation: c, settings: settings, stream: false)
             let token = UUID(); testID = token; testing = true; status = "正在测试…"
             let client = ChatTransport(); self.client = client
-            client.start(request: request, stream: false, onUpdate: { _ in }, completion: { result in
+            client.start(request: request, wire: p.wire, stream: false, onUpdate: { _ in }, completion: { result in
                 guard testID == token else { return }
                 testing = false; self.client = nil; testID = nil
                 switch result {

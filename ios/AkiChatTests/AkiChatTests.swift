@@ -260,7 +260,7 @@ final class MockURLProtocol: URLProtocol {
 
 final class TransportTests: XCTestCase {
     override func tearDown() { MockURLProtocol.handler = nil; super.tearDown() }
-    func run(stream: Bool, status: Int = 200, chunks: [Data], error: Error? = nil, update: @escaping (ChatSnapshot) -> Void = { _ in }, verify: @escaping (Result<ChatSnapshot, Error>) -> Void) {
+    func run(stream: Bool, wire: ChatWire = .chat, status: Int = 200, chunks: [Data], error: Error? = nil, update: @escaping (ChatSnapshot) -> Void = { _ in }, verify: @escaping (Result<ChatSnapshot, Error>) -> Void) {
         let finished = expectation(description: "transport completes")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
@@ -271,11 +271,42 @@ final class TransportTests: XCTestCase {
             else { client.urlProtocolDidFinishLoading(proto) }
         }
         let transport = ChatTransport()
-        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid/chat/completions")!), stream: stream, configuration: configuration, onUpdate: { snapshot in
+        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid/chat/completions")!), wire: wire, stream: stream, configuration: configuration, onUpdate: { snapshot in
             XCTAssertTrue(Thread.isMainThread); update(snapshot)
         }, completion: { result in XCTAssertTrue(Thread.isMainThread); verify(result); finished.fulfill() })
         wait(for: [finished], timeout: 5)
         withExtendedLifetime(transport) {}
+    }
+    func testMessagesAndResponsesThroughDelegate() {
+        let anthropic = [
+            #"{"type":"message_start","message":{"usage":{"input_tokens":5}}}"#,
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"中文"}}"#,
+            #"{"type":"content_block_stop","index":0}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"#,
+            #"{"type":"message_stop"}"#
+        ]
+        let response = #"{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"中文"}]}],"usage":{"input_tokens":5,"output_tokens":2}}"#
+        let responses = [#"{"type":"response.output_text.delta","delta":"中文"}"#,
+                         "{\"type\":\"response.completed\",\"response\":" + response + "}"]
+        let message = #"{"type":"message","content":[{"type":"text","text":"中文"}],"usage":{"input_tokens":5,"output_tokens":2},"stop_reason":"end_turn"}"#
+        func verify(_ result: Result<ChatSnapshot, Error>) {
+            XCTAssertEqual(try? result.get().content, "中文")
+            XCTAssertEqual(try? result.get().usage?.total_tokens, 7)
+        }
+        for (wire, events, body) in [(ChatWire.messages, anthropic, message), (.responses, responses, response)] {
+            let bytes = Data(events.map { "data: " + $0 + "\n\n" }.joined().utf8)
+            run(stream: true, wire: wire, chunks: bytes.map { Data([$0]) }, verify: verify)
+            run(stream: false, wire: wire, chunks: [Data(body.utf8)], verify: verify)
+            for end in ["", "data: {\"type\":\"error\"}\n\n", "data: [DONE]\n\n"] {
+                let bad = events.dropLast().map { "data: " + $0 + "\n\n" }.joined() + end
+                var partial = ""
+                run(stream: true, wire: wire, chunks: [Data(bad.utf8)], update: { partial = $0.content }) { result in
+                    if case .success = result { XCTFail("missing terminal event") }
+                    XCTAssertEqual(partial, "中文")
+                }
+            }
+        }
     }
     func testRealDelegateStreamingWithFragmentedMock() {
         let data = Data("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"回答\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":9}}\n\ndata: [DONE]\n\n".utf8)
@@ -322,14 +353,16 @@ final class TransportTests: XCTestCase {
         }
     }
     func testCancellationCompletesExactlyOnce() {
-        let completed = expectation(description: "cancelled")
-        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [MockURLProtocol.self]
-        MockURLProtocol.handler = { _, _, _ in }
-        let transport = ChatTransport()
-        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid")!), stream: true, configuration: configuration, onUpdate: { _ in }, completion: { result in
-            guard case .failure(let error) = result else { return XCTFail("Expected cancellation") }
-            XCTAssertEqual((error as? URLError)?.code, .cancelled); completed.fulfill()
-        })
-        transport.cancel(); wait(for: [completed], timeout: 5)
+        for wire in ChatWire.allCases {
+            let completed = expectation(description: "cancelled")
+            let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [MockURLProtocol.self]
+            MockURLProtocol.handler = { _, _, _ in }
+            let transport = ChatTransport()
+            transport.start(request: URLRequest(url: URL(string: "https://mock.invalid")!), wire: wire, stream: true, configuration: configuration, onUpdate: { _ in }, completion: { result in
+                guard case .failure(let error) = result else { return XCTFail("Expected cancellation") }
+                XCTAssertEqual((error as? URLError)?.code, .cancelled); completed.fulfill()
+            })
+            transport.cancel(); wait(for: [completed], timeout: 5)
+        }
     }
 }

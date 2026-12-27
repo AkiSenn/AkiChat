@@ -166,7 +166,7 @@ final class ScriptedSender: ChatRequestSending {
     let action: (URLRequest, @escaping (Result<ChatSnapshot, Error>) -> Void) -> Void
     var cancelled = false
     init(_ action: @escaping (URLRequest, @escaping (Result<ChatSnapshot, Error>) -> Void) -> Void) { self.action = action }
-    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { action(request, completion) }
+    func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { action(request, completion) }
     func cancel() { cancelled = true }
 }
 final class ChatLoopTests: XCTestCase {

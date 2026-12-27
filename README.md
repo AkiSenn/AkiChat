@@ -36,9 +36,21 @@ Copyright (c) 2026 AkiSenn · [MIT](LICENSE) · [AUTHORS](AUTHORS.md) · [第三
 
 流式更新集中到当前消息；草稿独立更新并防抖保存；历史 Markdown 缓存、后台解析、原生文本测量缓存和后台图片缩略图减少高频工作。详见 [性能审查与验证边界](docs/PERFORMANCE_REVIEW.md)。没有声称已测得 iOS 16 真机 FPS 或优化百分比。
 
-## WorkBuddy2API Hub 兼容修复
+## 协议与服务商
 
-可添加独立 WorkBuddy Provider，保存网关地址和管理面板生成的 Key 后自动获取模型。顶部模型面板按服务商分组，支持搜索、收藏与跨服务商切换；Hub 推理档位按目录适配，保留网关原始模型 ID。可信局域网 HTTP 需主动启用明文风险开关。
+打开顶部模型名 → 管理服务商 → 添加 API 服务商，填写名称、Base URL 和密钥。按服务商文档选择一种协议，保存后获取模型。若列表不全或接口不可用，在该服务商的「模型库」手动添加准确的模型 ID。图片能力未声明时可在模型库手动覆盖。
+
+| 协议类型 | 官方请求示例 | 说明 |
+|---|---|---|
+| OpenAI Chat Completions（普通聊天） | https://api.openai.com/v1/chat/completions | 兼容 DeepSeek 和 WorkBuddy 网关 |
+| OpenAI Responses API | https://api.openai.com/v1/responses | 使用本地历史，关闭 store，不使用远程对话 ID |
+| Anthropic Messages API | https://api.anthropic.com/v1/messages | 使用 x-api-key 和 2023-06-01 版本头 |
+
+后两种协议支持流式输出、图片和用量统计，暂不支持模型工具调用、自动搜索或前缀续写。可配置独立的每次搜索。Messages 暂不主动请求扩展思考。自建服务请核对路径前缀，修改服务地址时同时检查密钥归属。切换协议不会自动改写 Base URL。
+
+### 旧版 WorkBuddy 配置
+
+原 workBuddy 标识作为服务商能力记录保留。标准聊天路径自动标记为普通聊天，原地址、模型 ID、Keychain 引用及会话不变。自定义路径无法确认时会暂停请求，请编辑服务商，明确选择协议并核对高级设置里的路径。可信局域网 HTTP 需主动启用明文风险开关。
 
 详细设置、推理/工具/搜索边界、429 退避与审查依据见 [接入教程](docs/WORKBUDDY_HUB.md) 和 [PR #1 审查记录](docs/WORKBUDDY_REVIEW.md)。Hub Responses 联网未接入；当前客户端联网使用单独的官方 DeepSeek Key，普通 Hub 聊天不要求它。
 

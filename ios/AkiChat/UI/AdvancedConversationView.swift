@@ -122,7 +122,7 @@ struct AdvancedConversationView: View {
         Card {
             Label("内置工具", systemImage: "wrench.and.screwdriver").font(.headline)
             Toggle("启用工具调用", isOn: option(\.toolsEnabled)).disabled(store.provider?.options.supportsTools != true)
-            if store.provider?.options.supportsTools != true { Text("模型未声明工具支持，可在模型库中核实并手动覆盖。").font(.caption).foregroundColor(.secondary) }
+            if store.provider?.options.supportsTools != true { Text((store.provider?.wire ?? .chat) == .chat ? "模型未声明工具支持，可在模型库中核实并手动覆盖。" : "当前协议暂不支持工具调用。").font(.caption).foregroundColor(.secondary) }
             Group {
                 Toggle("日期时间工具", isOn: option(\.dateTool))
                 Toggle("安全计算工具", isOn: option(\.calculatorTool))

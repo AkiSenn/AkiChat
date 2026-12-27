@@ -14,7 +14,7 @@ enum ModelDiscovery {
         var ids = Set<String>()
         return rows.compactMap { row in
             guard let id = row["id"] as? String, !id.isEmpty, id.count <= 256, ids.insert(id).inserted else { return nil }
-            var model = ModelRecord(id: id, name: row["name"] as? String ?? id)
+            var model = ModelRecord(id: id, name: row["name"] as? String ?? row["display_name"] as? String ?? id)
             model.contextWindow = (row["context_window"] as? Int ?? row["context_length"] as? Int ?? row["max_input_tokens"] as? Int).flatMap { $0 > 0 ? $0 : nil }
             model.outputLimit = (row["max_output_tokens"] as? Int).flatMap { $0 > 0 ? $0 : nil }
             model.inputModalities = row["input_modalities"] as? [String] ?? []
