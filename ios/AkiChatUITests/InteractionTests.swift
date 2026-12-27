@@ -136,8 +136,35 @@ final class InteractionTests: XCTestCase {
         app.buttons["完成"].tap()
         app.buttons["search-button"].tap()
         XCTAssertTrue(app.staticTexts["search-auto-unavailable"].waitForExistence(timeout: 5))
+        let modes = app.segmentedControls["search-mode-picker"]
+        XCTAssertTrue(modes.waitForExistence(timeout: 5))
+        XCTAssertFalse(modes.buttons["自动搜索"].exists)
+        modes.buttons["每次搜索"].tap()
+        XCTAssertTrue(modes.buttons["每次搜索"].isSelected)
+        modes.buttons["关闭"].tap()
+        XCTAssertTrue(modes.buttons["关闭"].isSelected)
         capture(app, name: "search-panel-no-tool-model")
     }
+    func testResponsesCanClearLegacyAutoSearchFromComposer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "0", "--ui-legacy-auto"]
+        app.launch()
+        let search = app.buttons["search-button"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let clear = app.buttons["关闭自动搜索"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        let picker = app.segmentedControls["search-mode-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.buttons["关闭"].isSelected)
+        XCTAssertFalse(picker.buttons["自动搜索"].exists)
+        app.buttons["search-panel-close"].tap()
+        search.tap()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.buttons["关闭"].isSelected)
+    }
+
     func testSearchPanelWorksWithoutSourceAndWithConsentAndModes() {
         var app = launch(0)
         let button = app.buttons["search-button"]

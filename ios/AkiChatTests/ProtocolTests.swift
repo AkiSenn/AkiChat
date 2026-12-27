@@ -40,6 +40,28 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(try ambiguous.endpoint().path, "/team/v1/custom")
     }
 
+    func testConfirmLegacyStandardRouteUsesChosenProtocol() throws {
+        for old in [ChatWire.responses, .messages] {
+            var legacy = Provider.newCompatible
+            legacy.baseURL = "https://mock.invalid/team/v1"
+            legacy.options.wire = nil
+            legacy.options.chatPath = old.path
+            XCTAssertTrue(legacy.needsProtocolChoice)
+            XCTAssertThrowsError(try legacy.apiRequest(key: "mock"))
+            for choice in ChatWire.allCases {
+                var edited = legacy
+                edited.chooseProtocol(choice)
+                XCTAssertFalse(edited.needsProtocolChoice)
+                XCTAssertEqual(try edited.apiRequest(key: "mock").url?.path, "/team" + choice.path)
+                XCTAssertEqual(try edited.endpoint(models: true).path, "/team/v1/models")
+            }
+            legacy.options.chatPath = "/custom/messages"
+            legacy.chooseProtocol(.chat)
+            XCTAssertEqual(legacy.options.chatPath, "/custom/messages")
+            XCTAssertThrowsError(try legacy.endpoint())
+        }
+    }
+
     func testDistinctRequestsAndImageBlocks() throws {
         XCTAssertEqual(ChatWire.allCases.count, 3)
         for wire in ChatWire.allCases {

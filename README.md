@@ -46,7 +46,7 @@ Copyright (c) 2026 AkiSenn · [MIT](LICENSE) · [AUTHORS](AUTHORS.md) · [第三
 | OpenAI Responses API | https://api.openai.com/v1/responses | 使用本地历史，关闭 store，不使用远程对话 ID |
 | Anthropic Messages API | https://api.anthropic.com/v1/messages | 使用 x-api-key 和 2023-06-01 版本头 |
 
-后两种协议支持流式输出、图片和用量统计，暂不支持模型工具调用、自动搜索或前缀续写。可配置独立的每次搜索。Messages 暂不主动请求扩展思考。自建服务请核对路径前缀，修改服务地址时同时检查密钥归属。切换协议不会自动改写 Base URL。
+后两种协议支持流式输出、图片和用量统计，暂不支持模型工具调用、自动搜索或前缀续写。联网面板仅列出可用模式，可配置独立的每次搜索。旧会话若仍使用不可用的自动搜索，可在面板中关闭或改为每次搜索。Messages 暂不主动请求扩展思考。自建服务请核对路径前缀，修改服务地址时同时检查密钥归属。切换协议不会自动改写 Base URL。
 
 ### 旧版 WorkBuddy 配置
 

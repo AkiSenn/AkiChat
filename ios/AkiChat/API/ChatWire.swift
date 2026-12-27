@@ -43,8 +43,10 @@ extension Provider {
     }
 
     mutating func chooseProtocol(_ selection: ChatWire) {
-        let previous = wire
-        if previous != selection && ["/chat/completions", "/v1/chat/completions", "/v1/messages", "/v1/responses"].contains(options.chatPath) {
+        // An unconfirmed legacy route defaults to .chat even when its path says otherwise.
+        let path = options.chatPath
+        let route = ChatWire.allCases.first { $0.path == path }
+        if (route != nil && route != selection) || (path == "/chat/completions" && selection != .chat) {
             options.chatPath = selection.path
             if options.modelsPath == "/models" { options.modelsPath = "/v1/models" }
         }

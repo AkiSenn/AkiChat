@@ -7,8 +7,7 @@ struct SearchPanel: View {
     @State private var sourceName = "DeepSeek 搜索"
     @State private var key = ""
     @State private var status = ""
-    @State private var autoRejectedNotice = false
-    @State private var rejectionTick = 0
+    private var supportsAuto: Bool { store.provider?.options.supportsTools == true }
     private var modeStatus: (text: String, active: Bool) {
         let mode = store.current?.options.searchMode ?? .off
         let ready = mode != .off && store.searchConsent && store.searchCredentialAvailable && (mode != .automatic || store.provider?.options.supportsTools == true)
@@ -55,23 +54,22 @@ struct SearchPanel: View {
                     .clipShape(Capsule())
             }
             GeminiDivider()
-            Picker("搜索模式", selection: Binding(get: { store.current?.options.searchMode ?? .off }, set: { next in
-                if next == .automatic && store.provider?.options.supportsTools != true {
-                    autoRejectedNotice = true
-                    rejectionTick += 1
-                } else {
-                    autoRejectedNotice = false
-                    store.setSearchMode(next)
-                }
-            })) {
-                Text("关闭").tag(SearchMode.off)
-                Text("自动搜索").tag(SearchMode.automatic).disabled(store.provider?.options.supportsTools != true)
-                Text("每次搜索").tag(SearchMode.always)
-            }.pickerStyle(SegmentedPickerStyle()).id(rejectionTick).disabled(store.isGenerating).accessibilityIdentifier("search-mode-picker")
+            if !supportsAuto && store.current?.options.searchMode == .automatic {
+                Text("此会话仍设为自动搜索，请关闭或切换到每次搜索后再发送。")
+                    .font(.footnote).foregroundColor(.orange)
+                Button("关闭自动搜索") { store.setSearchMode(.off) }.disabled(store.isGenerating)
+                Button("切换到每次搜索") { store.setSearchMode(.always) }.disabled(store.isGenerating)
+            } else {
+                Picker("搜索模式", selection: Binding(get: { store.current?.options.searchMode ?? .off }, set: { store.setSearchMode($0) })) {
+                    Text("关闭").tag(SearchMode.off)
+                    if supportsAuto { Text("自动搜索").tag(SearchMode.automatic) }
+                    Text("每次搜索").tag(SearchMode.always)
+                }.pickerStyle(SegmentedPickerStyle()).disabled(store.isGenerating).accessibilityIdentifier("search-mode-picker")
+            }
             Text("每次消息都搜索：发送前执行真实搜索，再把带链接的参考资料交给当前模型。").font(.caption).foregroundColor(.secondary)
-            if store.provider?.options.supportsTools != true {
-                Text("当前模型不支持自动工具搜索；可选择每次搜索。客户端预搜索不会伪装成模型主动调用工具。")
-                    .font(.footnote).foregroundColor(autoRejectedNotice ? .orange : .secondary).accessibilityIdentifier("search-auto-unavailable")
+            if !supportsAuto {
+                Text(store.provider?.wire == .chat ? "当前模型不支持自动搜索，可使用每次搜索。" : "当前协议暂不支持自动搜索，可使用每次搜索。")
+                    .font(.footnote).foregroundColor(.secondary).accessibilityIdentifier("search-auto-unavailable")
             }
             if store.isGenerating { Text("正在生成，设置只读；请停止后修改。").font(.caption).foregroundColor(.orange) }
         }

@@ -59,9 +59,17 @@ extension AppStore {
         if count == 500 {
             messages[count - 1].content += "\n\n```swift\n" + (0..<500).map { "let longCodeLine\($0) = \($0) // synthetic fixture" }.joined(separator: "\n") + "\n```"
         }
+        var chat = Conversation(title: "Fixture \(count) messages", providerID: deepSeek.id, messages: messages)
+        if args.contains("--ui-legacy-auto") {
+            hub.chooseProtocol(.responses)
+            fixed.discovered.tools = true
+            chat.providerID = hub.id
+            chat.options.modelID = fixed.id
+            chat.options.searchMode = .automatic
+        }
         try db.save([deepSeek, hub], key: "providers.v1")
         try db.save([ModelCatalog(id: deepSeek.id, models: [flash, pro]), ModelCatalog(id: hub.id, models: [hubModel, fixed])], key: "catalogs.v2")
-        try db.save([Conversation(title: "Fixture \(count) messages", providerID: deepSeek.id, messages: messages)], key: "conversations.v1")
+        try db.save([chat], key: "conversations.v1")
         var settings = AppSettings(); settings.appearance = .dark
         try db.save(settings, key: "settings.v1")
         return db
