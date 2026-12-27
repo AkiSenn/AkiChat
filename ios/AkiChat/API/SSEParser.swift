@@ -9,20 +9,24 @@ struct SSEParser {
     private var eventBytes = 0
     mutating func feed(_ data: Data) throws -> [String] {
         var events: [String] = []
+        try feed(data) { events.append($0) }
+        return events
+    }
+    // Deliver each complete event before a malformed later line can abort this chunk.
+    mutating func feed(_ data: Data, onEvent: (String) throws -> Void) throws {
         for byte in data {
             if pendingCR {
                 pendingCR = false
                 if byte == 10 { continue }
             }
             if byte == 13 || byte == 10 {
-                try finishLine(into: &events)
+                try finishLine(onEvent: onEvent)
                 pendingCR = byte == 13
             } else {
                 line.append(byte)
                 guard line.count <= 2 * 1024 * 1024 else { throw AppError.malformed }
             }
         }
-        return events
     }
     mutating func finish() throws -> [String] {
         // Accept a trailing [DONE] marker at EOF even when a proxy omits the final blank line,
@@ -48,7 +52,7 @@ struct SSEParser {
         }
         return []
     }
-    private mutating func finishLine(into events: inout [String]) throws {
+    private mutating func finishLine(onEvent: (String) throws -> Void) throws {
         guard var text = String(data: line, encoding: .utf8) else { throw AppError.malformed }
         line.removeAll(keepingCapacity: true)
         if !started { started = true; if text.hasPrefix("\u{feff}") { text.removeFirst() } }
@@ -56,7 +60,7 @@ struct SSEParser {
             if !eventLines.isEmpty {
                 let payload = eventLines.joined(separator: "\n")
                 if !payload.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    events.append(payload)
+                    try onEvent(payload)
                 }
                 eventLines.removeAll(keepingCapacity: true)
             }

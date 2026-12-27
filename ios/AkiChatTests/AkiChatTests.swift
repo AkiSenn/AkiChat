@@ -260,7 +260,7 @@ final class MockURLProtocol: URLProtocol {
 
 final class TransportTests: XCTestCase {
     override func tearDown() { MockURLProtocol.handler = nil; super.tearDown() }
-    func run(stream: Bool, status: Int = 200, chunks: [Data], error: Error? = nil, verify: @escaping (Result<ChatSnapshot, Error>) -> Void) {
+    func run(stream: Bool, status: Int = 200, chunks: [Data], error: Error? = nil, update: @escaping (ChatSnapshot) -> Void = { _ in }, verify: @escaping (Result<ChatSnapshot, Error>) -> Void) {
         let finished = expectation(description: "transport completes")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
@@ -271,8 +271,8 @@ final class TransportTests: XCTestCase {
             else { client.urlProtocolDidFinishLoading(proto) }
         }
         let transport = ChatTransport()
-        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid/chat/completions")!), stream: stream, configuration: configuration, onUpdate: { _ in
-            XCTAssertTrue(Thread.isMainThread)
+        transport.start(request: URLRequest(url: URL(string: "https://mock.invalid/chat/completions")!), stream: stream, configuration: configuration, onUpdate: { snapshot in
+            XCTAssertTrue(Thread.isMainThread); update(snapshot)
         }, completion: { result in XCTAssertTrue(Thread.isMainThread); verify(result); finished.fulfill() })
         wait(for: [finished], timeout: 5)
         withExtendedLifetime(transport) {}
@@ -293,6 +293,16 @@ final class TransportTests: XCTestCase {
         run(stream: false, status: 401, chunks: [Data("secret-error-body".utf8)]) { result in
             guard case .failure(let error) = result else { return XCTFail("Expected HTTP error") }
             XCTAssertTrue(error.localizedDescription.contains("401")); XCTAssertFalse(error.localizedDescription.contains("secret-error-body"))
+        }
+    }
+    func testMalformedLineDoesNotDiscardEarlierEventsInSameChunk() {
+        var data = Data("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"保留这段\"}}]}\n\ndata: ".utf8)
+        data.append(contentsOf: [0xff, 10, 10])
+        var snapshot = ChatSnapshot()
+        run(stream: true, chunks: [data], update: { snapshot = $0 }) { result in
+            guard case .failure = result else { return XCTFail("Corrupt stream must fail") }
+            XCTAssertEqual(snapshot.reasoning, "思考")
+            XCTAssertEqual(snapshot.content, "保留这段")
         }
     }
     func testPrematureEOF() {

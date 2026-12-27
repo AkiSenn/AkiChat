@@ -166,7 +166,14 @@ final class ChatRun: Cancellable {
         conversation.messages[i].toolCalls = snapshot.toolCalls.isEmpty ? nil : snapshot.toolCalls
     }
     private func publish(_ status: String) { update(conversation.messages, status) }
-    private func fail(_ error: Error) {
+    private func fail(_ failure: Error) {
+        let error: Error
+        switch (failure as? URLError)?.code {
+        case .timedOut: error = AppError.validation("请求超时。请检查网络，稍后点「重新生成」重试。")
+        case .networkConnectionLost, .notConnectedToInternet:
+            error = AppError.validation("网络连接已断开。恢复连接后，点「重新生成」重试。")
+        default: error = failure
+        }
         guard !terminal else { return }; terminal = true
         if let i = conversation.messages.indices.last, conversation.messages[i].role == .assistant,
            conversation.messages[i].state == .generating || conversation.messages[i].toolCalls?.isEmpty == false {

@@ -87,9 +87,9 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
         receivedResponseData = true
         do {
             if stream {
-                for event in try parser.feed(data) {
-                    if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { sawDone = true; continue }
-                    guard !sawDone else { continue }
+                try parser.feed(data) { event in
+                    if event.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { sawDone = true; return }
+                    guard !sawDone else { return }
                     try consume(ChatEnvelope.decode(Data(event.utf8)))
                 }
                 if sawDone { completeSuccess(); task?.cancel() }
