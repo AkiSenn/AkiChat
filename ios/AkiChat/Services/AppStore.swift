@@ -140,6 +140,11 @@ final class AppStore: ObservableObject {
         if let id = selectedID { dirtyConversationIDs.insert(id) }
         persist()
     }
+    func applySuggestion(_ prompt: String) {
+        let prefix = prompt + "\n\n"
+        guard draft != prompt, !draft.hasPrefix(prefix) else { return }
+        setDraft(draft.isEmpty ? prompt : prefix + draft)
+    }
     private func commitDraft() {
         guard let i = conversations.firstIndex(where: { $0.id == selectedID }),
               conversations[i].draft != composer.text || conversations[i].draftImages != composer.images else { return }
@@ -474,10 +479,16 @@ final class AppStore: ObservableObject {
         newConversation()
         persist(immediate: true)
     }
-    func addImage(_ image: Attachment) {
-        guard draftImages.count < 4 else { notice = "每条消息最多添加 4 张图片"; return }
-        composer.images.append(image); dirtyRecords.insert(.conversations)
-        if let id = selectedID { dirtyConversationIDs.insert(id) }
+    // PHPicker dismisses before its file providers finish loading.
+    func addImage(_ image: Attachment, to owner: UUID) {
+        guard let index = conversations.firstIndex(where: { $0.id == owner }) else { return }
+        let active = selectedID == owner
+        let count = active ? draftImages.count : conversations[index].draftImages.count
+        guard count < 4 else { notice = "每条消息最多添加 4 张图片"; return }
+        if active { composer.images.append(image) }
+        else { conversations[index].draftImages.append(image) }
+        dirtyRecords.insert(.conversations)
+        dirtyConversationIDs.insert(owner)
         persist()
     }
     func removeImage(_ id: UUID) {

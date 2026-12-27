@@ -32,6 +32,11 @@ final class InteractionTests: XCTestCase {
         app.buttons["完成"].tap()
         XCTAssertTrue(app.buttons["model-selector"].exists)
         capture(app, name: "empty-after-switch-keyboard-drawer")
+        let suggestion = app.buttons["suggestion-list.bullet.indent"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        suggestion.tap()
+        suggestion.tap()
+        XCTAssertEqual(input.value as? String, "帮我梳理一个复杂问题的思路\n\ndraft remains")
     }
     func testWelcomeOpensProvidersAndSimpleAddFormDirectly() {
         let app = launch(0)

@@ -24,6 +24,32 @@ final class PerformanceRegressionTests: XCTestCase {
             withExtendedLifetime((subscriptions, active, list)) {}
         }
     }
+    func testLateImageReturnsToOriginalDraftAcrossRestart() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let store = AppStore(database: db)
+        let owner = try XCTUnwrap(store.selectedID)
+        store.setDraft("原文")
+        store.newConversation()
+        store.setDraft("另一段")
+        let other = try XCTUnwrap(store.selectedID)
+        let image = Attachment(jpeg: Data([1, 2]), width: 100, height: 100)
+        store.addImage(image, to: owner)
+        XCTAssertTrue(store.draftImages.isEmpty)
+        XCTAssertEqual(store.draft, "另一段")
+        let done = expectation(description: "persist drafts")
+        store.flushPersistence { done.fulfill() }
+        wait(for: [done], timeout: 3)
+        let restored = AppStore(database: db)
+        restored.selectConversation(owner)
+        XCTAssertEqual(restored.draftImages, [image])
+        XCTAssertEqual(restored.draft, "原文")
+        restored.selectConversation(other)
+        XCTAssertTrue(restored.draftImages.isEmpty)
+        XCTAssertEqual(restored.draft, "另一段")
+        restored.deleteConversation(owner)
+        restored.addImage(image, to: owner)
+        XCTAssertTrue(restored.draftImages.isEmpty)
+    }
     func testTypingDoesNotPublishWholeHistoryAndBackgroundSavesDraft() throws {
         let db = try LocalDatabase(inMemory: true)
         let c = Conversation(providerID: Provider.deepSeek.id, messages: history(500))

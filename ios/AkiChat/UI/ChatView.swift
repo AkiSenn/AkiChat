@@ -10,7 +10,7 @@ struct ChatView: View {
     @GestureState private var drawerDrag: CGFloat = 0
     @State private var canPresentNoticeAlert = true
     private enum ChatSheet: Identifiable {
-        case settings, providers, models, photos, advanced, thinking, search, characters, roleInfo(CharacterRecord), edit(Message)
+        case settings, providers, models, photos(UUID), advanced, thinking, search, characters, roleInfo(CharacterRecord), edit(Message)
         var id: String {
             switch self {
             case .settings: return "settings"
@@ -44,7 +44,7 @@ struct ChatView: View {
                                 )
                         }
                     }
-                    ChatComposer(draft: store.composer, onPhotos: { openPanel(.photos) }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
+                    ChatComposer(draft: store.composer, onPhotos: { if let id = store.selectedID { openPanel(.photos(id)) } }, onAdvanced: { openPanel(.advanced) }, onThinking: { openPanel(.thinking) }, onSearch: { openPanel(.search) })
                 }
                 if showDrawer {
                     Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
@@ -127,10 +127,10 @@ struct ChatView: View {
                 }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("当前角色设定").navigationBarTitleDisplayMode(.inline)
                     .navigationBarItems(trailing: Button("完成") { sheet = nil })
             }.navigationViewStyle(StackNavigationViewStyle())
-        case .photos:
+        case .photos(let owner):
             PhotoPicker(completion: { result in
                 switch result {
-                case .success(let image): store.addImage(image)
+                case .success(let image): store.addImage(image, to: owner)
                 case .failure(let error): store.notice = error.localizedDescription
                 }
             }, dimension: store.settings.options.imageDimension, quality: store.settings.options.imageQuality,
@@ -254,13 +254,13 @@ struct ChatView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     geminiSuggestionCard("梳理思路", subtitle: "帮我拆解一个复杂问题", icon: "list.bullet.indent") {
-                        store.setDraft("帮我梳理一个复杂问题的思路")
+                        store.applySuggestion("帮我梳理一个复杂问题的思路")
                     }
                     geminiSuggestionCard("润色表达", subtitle: "保留原意，更自然流畅", icon: "wand.and.stars") {
-                        store.setDraft("润色一段中文表达，保留原意")
+                        store.applySuggestion("润色一段中文表达，保留原意")
                     }
                     geminiSuggestionCard("代码审查", subtitle: "逐行解释并排查潜在问题", icon: "chevron.left.slash.chevron.right") {
-                        store.setDraft("逐行解释一段代码并找出潜在问题")
+                        store.applySuggestion("逐行解释一段代码并找出潜在问题")
                     }
                 }.padding(.horizontal, 16).padding(.vertical, 2)
             }.padding(.horizontal, -16)
@@ -301,7 +301,7 @@ struct ChatView: View {
             .frame(width: 156, alignment: .leading)
             .background(Theme.card)
             .cornerRadius(20)
-        }.buttonStyle(PlainButtonStyle())
+        }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("suggestion-" + icon)
     }
     private var modelPicker: some View {
         ModelSelectionPanel(dismiss: { sheet = nil }).environmentObject(store)
