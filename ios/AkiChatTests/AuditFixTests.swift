@@ -58,6 +58,16 @@ final class AuditFixTests: XCTestCase {
         try store.chooseDefaultModel(providerID: custom.id, modelID: "m1")
         XCTAssertEqual(store.provider?.modelID, "m1")
 
+        let before = store.models(for: custom.id)
+        var collision = m1
+        collision.id = m2.id
+        collision.favorite = true
+        XCTAssertFalse(store.saveModel(collision, providerID: custom.id, replacingID: ""))
+        XCTAssertFalse(store.saveModel(collision, providerID: custom.id, replacingID: m1.id))
+        XCTAssertEqual(store.models(for: custom.id), before)
+        XCTAssertEqual(store.provider?.modelID, m1.id)
+        XCTAssertEqual(store.current?.options.modelID, m1.id)
+
         var renamed = m1; renamed.id = "m1-renamed"; renamed.name = "Renamed 1"
         store.saveModel(renamed, providerID: custom.id, replacingID: "m1")
         XCTAssertEqual(store.models(for: custom.id).map(\.id), ["m1-renamed", "m2"])

@@ -38,6 +38,31 @@ final class InteractionTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(input.value as? String, "帮我梳理一个复杂问题的思路\n\ndraft remains")
     }
+    func testManualDuplicateKeepsEditorAndAllowsCorrection() {
+        let app = launch(0)
+        app.buttons["model-selector"].tap()
+        let library = app.buttons["DeepSeek 模型库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        library.tap()
+        let add = app.buttons["add-manual-model"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        let field = app.textFields["manual-model-id"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(" deepseek-flash ")
+        app.navigationBars["编辑模型"].buttons["保存"].tap()
+        let error = app.staticTexts["model-id-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(error.label.contains("已有此模型 ID"))
+        field.tap()
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "2")
+        app.navigationBars["编辑模型"].buttons["保存"].tap()
+        XCTAssertTrue(app.buttons["setup-model-deepseek-flash2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["setup-model-deepseek-flash"].exists)
+        capture(app, name: "manual-model-after-correction")
+    }
+
     func testConfiguredChatHasOneStopAndKeepsModelLibrary() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-fixture", "0", "--ui-search-credential", "--ui-pending"]
@@ -62,7 +87,7 @@ final class InteractionTests: XCTestCase {
         capture(app, name: "provider-model-library")
         library.tap()
         XCTAssertTrue(app.navigationBars["模型库"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["手动添加"].exists)
+        XCTAssertTrue(app.buttons["add-manual-model"].exists)
     }
     func testWelcomeOpensProvidersAndSimpleAddFormDirectly() {
         let app = launch(0)

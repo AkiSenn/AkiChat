@@ -333,18 +333,15 @@ final class AppStore: ObservableObject {
     func filteredModels(for id: UUID, query: String, favoritesOnly: Bool = false) -> [ModelRecord] {
         modelListCache.models(for: id, source: { self.models(for: id) }, query: query, favoritesOnly: favoritesOnly)
     }
-    func saveModel(_ model: ModelRecord, providerID: UUID, replacingID: String? = nil) {
+    // nil updates by ID (e.g. favorites). The editor passes "" for a new record.
+    @discardableResult
+    func saveModel(_ model: ModelRecord, providerID: UUID, replacingID: String? = nil) -> Bool {
         var catalog = catalogs.first(where: { $0.id == providerID }) ?? ModelCatalog(id: providerID, models: models(for: providerID))
+        let existing = catalog.models.firstIndex { $0.id == model.id }
+        if let original = replacingID, original != model.id, existing != nil { return false }
         if let oldID = replacingID, !oldID.isEmpty, oldID != model.id,
            let oldIndex = catalog.models.firstIndex(where: { $0.id == oldID }) {
-            catalog.models.removeAll { $0.id == model.id }
-            let targetIndex = min(oldIndex, catalog.models.count)
-            if targetIndex < catalog.models.count && catalog.models[targetIndex].id == oldID {
-                catalog.models[targetIndex] = model
-            } else {
-                catalog.models.removeAll { $0.id == oldID }
-                catalog.models.insert(model, at: min(oldIndex, catalog.models.count))
-            }
+            catalog.models[oldIndex] = model
             if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == oldID {
                 providers[pIndex].modelID = model.id; providers[pIndex].displayName = model.name
             }
@@ -358,12 +355,13 @@ final class AppStore: ObservableObject {
                 }
                 if changed { dirtyConversationIDs.insert(conversations[i].id) }
             }
-        } else if let index = catalog.models.firstIndex(where: { $0.id == model.id }) {
+        } else if let index = existing {
             catalog.models[index] = model
         } else {
             catalog.models.append(model)
         }
         replaceCatalog(catalog)
+        return true
     }
     func deleteModel(_ id: String, providerID: UUID) {
         guard var c = catalogs.first(where: { $0.id == providerID }), c.models.first(where: { $0.id == id })?.manual == true else { return }

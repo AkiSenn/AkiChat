@@ -33,7 +33,7 @@ struct ModelsView: View {
                     Spacer()
                     Button { var m = ModelRecord(id: "", name: ""); m.manual = true; editing = m } label: {
                         GeminiTonalLabel(title: "手动添加", symbol: "plus")
-                    }.buttonStyle(PlainButtonStyle())
+                    }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("add-manual-model")
                 }
                 if let date = store.catalogs.first(where: { $0.id == providerID })?.syncedAt {
                     HStack { Text("上次同步"); Text(date, style: .date); Text(date, style: .time) }.font(.caption).foregroundColor(.secondary).padding(.horizontal, 4)
@@ -103,7 +103,6 @@ struct ModelEditor: View {
                     basicCard
                     capabilityCard
                     promptCard
-                    if !error.isEmpty { Text(error).foregroundColor(.red) }
                 }.padding(18)
             }.background(Theme.background.edgesIgnoringSafeArea(.all)).navigationTitle("编辑模型").navigationBarTitleDisplayMode(.inline)
                 .navigationBarItems(leading: Button("取消") { presentation.wrappedValue.dismiss() }, trailing: Button("保存", action: save))
@@ -111,7 +110,8 @@ struct ModelEditor: View {
     }
     private var basicCard: some View {
         Card {
-            TextField("模型 ID", text: $model.id).autocapitalization(.none).disableAutocorrection(true).disabled(!model.manual).roundedInputStyle().accessibilityIdentifier("manual-model-id")
+            TextField("模型 ID", text: Binding(get: { model.id }, set: { model.id = $0; error = "" })).autocapitalization(.none).disableAutocorrection(true).disabled(!model.manual).roundedInputStyle().accessibilityIdentifier("manual-model-id")
+            if !error.isEmpty { Text(error).foregroundColor(.red).accessibilityIdentifier("model-id-error") }
             TextField("显示名称", text: $model.name).roundedInputStyle()
             Stepper("排序权重：\(model.order)", value: $model.order, in: -100...100)
             Toggle("收藏", isOn: $model.favorite)
@@ -161,13 +161,17 @@ struct ModelEditor: View {
     }
     private func save() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        var model = self.model
         model.id = model.id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.id.isEmpty, model.id.count <= 256 else { error = "请输入有效模型 ID"; return }
         if model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model.name = model.id }
         let parsedLevels = effortText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty && $0.count <= 32 && $0.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 45 } }
         model.effortOverride = parsedLevels.isEmpty ? nil : parsedLevels
-        store.saveModel(model, providerID: providerID, replacingID: originalID.isEmpty ? nil : originalID)
+        guard store.saveModel(model, providerID: providerID, replacingID: originalID) else {
+            error = "该服务商已有此模型 ID。请换一个 ID，或返回模型库编辑已有模型。"
+            return
+        }
         presentation.wrappedValue.dismiss()
     }
     private func capability(_ title: String, path: WritableKeyPath<ModelCapabilities, Bool?>) -> some View {
