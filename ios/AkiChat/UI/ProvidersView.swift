@@ -105,7 +105,7 @@ struct ProviderEditor: View {
             if provider.needsProtocolChoice {
                 Text("旧配置使用自定义路径。请确认协议，并在高级设置中检查原路径，确认前不会发出请求。").font(.caption).foregroundColor(.orange)
             } else if provider.wire == .chat {
-                Text("DeepSeek 和 WorkBuddy 等兼容服务使用普通聊天。").font(.caption).foregroundColor(.secondary)
+                Text("DeepSeek 和兼容网关可使用普通聊天。").font(.caption).foregroundColor(.secondary)
             } else {
                 Text("支持文字和图片，暂不支持工具调用、自动搜索和前缀续写。").font(.caption).foregroundColor(.secondary)
             }
@@ -173,7 +173,7 @@ struct ProviderEditor: View {
             }
             Toggle("发送采样参数", isOn: Binding(get: {
                 let host = URL(string: provider.baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.host?.lowercased()
-                return provider.options.sendSamplingParameters ?? (provider.wire == .chat && provider.kind != .workBuddy && host != "api.openai.com")
+                return provider.options.sendSamplingParameters ?? (provider.wire == .chat && !provider.usesGatewayDefaults && host != "api.openai.com")
             }, set: { provider.options.sendSamplingParameters = $0 }))
             Stepper("超时：\(Int(provider.options.timeout)) 秒", value: $provider.options.timeout, in: 10...300, step: 10)
             Stepper("上下文：\(provider.options.contextWindow) tokens", value: $provider.options.contextWindow, in: 4096...1048576, step: 4096)

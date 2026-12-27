@@ -24,6 +24,11 @@ final class ProtocolTests: XCTestCase {
         let restored = AppStore(database: db)
         var expected = hub
         expected.options.wire = .chat
+        expected.options.legacyGatewayDefaults = true
+        expected.kind = .openAI
+        ambiguous.kind = .openAI
+        ambiguous.options.legacyGatewayDefaults = true
+        XCTAssertEqual(expected.migratedProtocol(), expected)
         XCTAssertEqual(restored.providers, [expected, ambiguous])
         XCTAssertEqual(restored.current?.providerID, hub.id)
         XCTAssertEqual(restored.messages, chat.messages)

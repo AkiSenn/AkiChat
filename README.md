@@ -50,7 +50,7 @@ Copyright (c) 2026 AkiSenn · [MIT](LICENSE) · [AUTHORS](AUTHORS.md) · [第三
 
 ### 旧版 WorkBuddy 配置
 
-原 workBuddy 标识作为服务商能力记录保留。标准聊天路径自动标记为普通聊天，原地址、模型 ID、Keychain 引用及会话不变。自定义路径无法确认时会暂停请求，请编辑服务商，明确选择协议并核对高级设置里的路径。可信局域网 HTTP 需主动启用明文风险开关。
+已移除专用供应商预设。旧 workBuddy 配置迁移为 OpenAI 兼容服务商，保留自定义名称、推理偏好与局域网授权。标准聊天路径自动标记为普通聊天，原地址、模型 ID、Keychain 引用及会话不变。自定义路径无法确认时会暂停请求，请编辑服务商，明确选择协议并核对高级设置里的路径。可信局域网 HTTP 需主动启用明文风险开关。
 
 详细设置、推理/工具/搜索边界、429 退避与审查依据见 [接入教程](docs/WORKBUDDY_HUB.md) 和 [PR #1 审查记录](docs/WORKBUDDY_REVIEW.md)。Hub Responses 联网未接入；当前客户端联网使用单独的官方 DeepSeek Key，普通 Hub 聊天不要求它。
 

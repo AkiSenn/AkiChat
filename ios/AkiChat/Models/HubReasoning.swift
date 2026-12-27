@@ -21,7 +21,7 @@ enum HubReasoning {
         levels(provider).isEmpty ? clean(provider.options.workBuddy?.fixedEffort) : nil
     }
     static func resolve(provider: Provider, conversation: Conversation) -> String? {
-        guard provider.kind == .workBuddy, provider.supportsThinking else { return nil }
+        guard provider.usesGatewayDefaults, provider.supportsThinking else { return nil }
         if !conversation.thinking && canDisable(provider) { return "none" }
         let hub = provider.options.workBuddy
         let choices = levels(provider)

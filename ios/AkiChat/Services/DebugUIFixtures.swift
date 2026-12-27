@@ -11,6 +11,11 @@ final class PendingFixtureSender: ChatRequestSending {
     func cancel() {}
 }
 
+// Archive fixture only. No gateway preset is shipped in the Release app.
+extension Provider {
+    static let workBuddy = Provider(name: "Legacy gateway", baseURL: "https://", modelID: "", displayName: "", kind: .workBuddy, requestsStreamingUsage: true)
+}
+
 extension AppStore {
     /// Isolated in-memory data for UI automation. Compiled out of the Release IPA.
     static func uiFixtureDatabase() throws -> LocalDatabase? {
@@ -23,7 +28,7 @@ extension AppStore {
             deepSeek.apiKeyReference = "akichat.ui-tests.search"
             try KeychainStore.write("mock-ui-search-credential", reference: deepSeek.apiKeyReference)
         }
-        var hub = Provider.workBuddy; hub.baseURL = "https://fixture.invalid/v1"; hub.name = "Tencent WorkBuddy"
+        var hub = Provider.workBuddy; hub.baseURL = "https://fixture.invalid/v1"; hub.name = "Tencent Gateway"
         var flash = ModelRecord(id: "deepseek-flash", name: "deepseek-flash")
         flash.effort = ["low", "high", "max"]
         flash.discovered = ModelCapabilities(vision: true, thinking: true, tools: true, streaming: true)

@@ -84,7 +84,7 @@ enum ContextManager {
         let budget = budgets.total, output = budgets.output
         let prompt = PromptResolver.effective(provider: provider, conversation: conversation, settings: settings)
         let overhead = ((provider.options.supportsSystem || conversation.character != nil) ? estimate(prompt) : 0) + (tools ? 900 : 0) + 64 + (conversation.character == nil ? 0 : estimate(CharacterPrompt.post(conversation, settings: settings)) + 64)
-        let reasoning = tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)
+        let reasoning = tools && (provider.kind == .deepSeek || provider.usesGatewayDefaults)
         var groups = turns(conversation.messages, tools: tools)
         let fullCount = groups.count
         let keep = max(1, options.recentTurns) + (groups.last?.last?.role == .user ? 1 : 0)
@@ -126,7 +126,7 @@ enum ContextManager {
         let covered = Set(conversation.activeSummary?.coveredMessageIDs ?? [])
         guard groups.dropLast(keep).contains(where: { group in !group.allSatisfy { covered.contains($0.id) } }) else { return false }
         let uncovered = groups.filter { group in !group.allSatisfy { covered.contains($0.id) } }
-        let reasoning = tools && (provider.kind == .deepSeek || provider.kind == .workBuddy)
+        let reasoning = tools && (provider.kind == .deepSeek || provider.usesGatewayDefaults)
         let summaryCost = conversation.activeSummary.map { estimate($0.text) } ?? 0
         let rawInput = estimate(CharacterPrompt.greeting(in: conversation, groups: uncovered) + uncovered.flatMap { $0 }, reasoning: reasoning) + overhead + summaryCost
         let scaled = Int(ceil(Double(rawInput) * min(2, max(0.5, options.calibration ?? 1))))

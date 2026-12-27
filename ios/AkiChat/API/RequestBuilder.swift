@@ -11,7 +11,7 @@ enum Endpoint {
               (parts.scheme?.lowercased() == "https" ||
                 (parts.scheme?.lowercased() == "http" && allowLANHTTP && privateLANHost(host))),
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else {
-            throw AppError.validation("请使用 HTTPS；WorkBuddy 局域网 HTTP 仅允许在明确授权后连接私有地址。")
+            throw AppError.validation("请使用 HTTPS；局域网 HTTP 仅允许在明确授权后连接私有地址。")
         }
         var path = parts.path
         while path.hasSuffix("/") { path.removeLast() }
@@ -125,7 +125,7 @@ enum RequestBuilder {
                     entry["tool_calls"] = calls.map { ["id": $0.id, "type": $0.type, "function": ["name": $0.function.name, "arguments": $0.function.arguments]] }
                     if message.content.isEmpty { entry["content"] = NSNull() }
                 }
-                if provider.kind == .deepSeek || provider.kind == .workBuddy { entry["reasoning_content"] = message.reasoning }
+                if provider.kind == .deepSeek || provider.usesGatewayDefaults { entry["reasoning_content"] = message.reasoning }
             }
             if message.role == .tool { entry["tool_call_id"] = message.toolCallID ?? "" }
             messages.append(entry)
@@ -142,15 +142,15 @@ enum RequestBuilder {
                 body["thinking"] = ["type": conversation.thinking ? "enabled" : "disabled"]
                 if conversation.thinking { body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation) }
             }
-            if provider.kind == .workBuddy && provider.supportsThinking {
+            if provider.usesGatewayDefaults && provider.supportsThinking {
                 body["reasoning_effort"] = HubReasoning.resolve(provider: provider, conversation: conversation)
                 // The Hub accepts the standard reasoning_effort field; never send DeepSeek's thinking object.
             }
-            if provider.kind == .openAI && provider.supportsThinking {
+            if provider.kind == .openAI && !provider.usesGatewayDefaults && provider.supportsThinking {
                 // Standard effort is opt-in through declared model metadata; never send DeepSeek's thinking object.
                 body["reasoning_effort"] = ThinkingPolicy.effort(provider, conversation)
             }
-            let sampling = provider.options.sendSamplingParameters ?? (provider.kind != .workBuddy && !officialOpenAI)
+            let sampling = provider.options.sendSamplingParameters ?? (!provider.usesGatewayDefaults && !officialOpenAI)
             if sampling && !(provider.kind == .deepSeek && provider.supportsThinking && conversation.thinking) {
                 body["temperature"] = min(2, max(0, settings.temperature))
             }

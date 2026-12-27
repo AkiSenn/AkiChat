@@ -1,6 +1,7 @@
 import Foundation
 
-enum ProviderKind: String, Codable, CaseIterable { case deepSeek, openAI, workBuddy }
+// workBuddy is a decoding key for old archives only.
+enum ProviderKind: String, Codable { case deepSeek, openAI, workBuddy }
 enum ReasoningEffort: String, Codable, CaseIterable { case low, medium, high, max }
 enum AppearanceMode: String, Codable, CaseIterable { case automatic, light, dark }
 

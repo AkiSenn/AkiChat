@@ -26,7 +26,7 @@ final class InteractionTests: XCTestCase {
         app.buttons["model-selector"].tap()
         let search = app.textFields["model-search"]; search.tap(); search.typeText("Tencent")
         app.buttons["choose-model-deepseek-v4.1-flash"].tap()
-        XCTAssertTrue(app.buttons["model-selector"].label.contains("Tencent WorkBuddy"))
+        XCTAssertTrue(app.buttons["model-selector"].label.contains("Tencent Gateway"))
         app.buttons["会话抽屉"].tap()
         XCTAssertTrue(app.navigationBars["对话空间"].waitForExistence(timeout: 5))
         app.buttons["完成"].tap()

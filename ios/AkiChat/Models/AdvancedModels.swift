@@ -28,6 +28,7 @@ struct ProviderOptions: Codable, Equatable {
     var sendSamplingParameters: Bool?
     var modelSystemPrompt: String?
     var modelPresetIDs: [UUID]?
+    var legacyGatewayDefaults: Bool?
     var workBuddy: WorkBuddyOptions?
     var reasoning: ReasoningMetadata?
 }
@@ -51,7 +52,9 @@ extension Provider {
         return value
     }
     static let openAI = Provider(name: "OpenAI", baseURL: "https://api.openai.com/v1", modelID: "", displayName: "手动选择 OpenAI 模型")
-    static let workBuddy = Provider(name: "WorkBuddy2API Hub", baseURL: "https://", modelID: "", displayName: "请选择 WorkBuddy 模型", kind: .workBuddy, requestsStreamingUsage: true)
+    var usesGatewayDefaults: Bool {
+        wire == .chat && (kind == .workBuddy || options.legacyGatewayDefaults == true)
+    }
 }
 
 struct ModelCapabilities: Codable, Equatable {
@@ -106,7 +109,7 @@ struct ModelRecord: Codable, Identifiable, Equatable {
             fixedLevel: raw["reasoning_fixed_effort"] as? String,
             canDisable: effectiveCanDisable,
             alwaysOn: effectiveAlwaysOn)
-        if result.kind == .workBuddy {
+        if result.usesGatewayDefaults {
             var hub = options.workBuddy ?? WorkBuddyOptions()
             hub.reasoningEfforts = effectiveLevels
             hub.defaultEffort = raw["reasoning_default_effort"] as? String ?? effortInfo["default_level"] as? String

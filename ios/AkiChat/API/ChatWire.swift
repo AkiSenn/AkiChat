@@ -20,22 +20,25 @@ enum ChatWire: String, Codable, CaseIterable {
 }
 
 extension Provider {
-    // kind remains the vendor profile, including legacy Hub reasoning and LAN consent.
+    // Keep ambiguous custom routes disabled until the user confirms a protocol.
     var needsProtocolChoice: Bool {
         guard options.wire == nil else { return false }
         let path = options.chatPath
         let base = (URL(string: baseURL)?.path ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let fullPath = "/" + base
         if [fullPath, path].contains(where: { $0.hasSuffix("/responses") || $0.hasSuffix("/messages") }) { return true }
-        return kind == .workBuddy && !["/chat/completions", "/v1/chat/completions"].contains(path)
+        return usesGatewayDefaults && !["/chat/completions", "/v1/chat/completions"].contains(path)
     }
     var wire: ChatWire { options.wire ?? .chat }
 
     func migratedProtocol() -> Provider {
         var result = self
-        if kind == .workBuddy && options.wire == nil && !needsProtocolChoice {
-            result.options.wire = .chat
-        }
+        guard kind == .workBuddy else { return self }
+        var migrated = options
+        migrated.legacyGatewayDefaults = true
+        if migrated.wire == nil && !needsProtocolChoice { migrated.wire = .chat }
+        result.options = migrated
+        result.kind = .openAI
         return result
     }
 
