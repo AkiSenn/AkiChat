@@ -75,14 +75,19 @@ private struct ProviderModelSection: View {
                 Text("\(models.count)").font(.caption2).foregroundColor(.secondary)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.card).cornerRadius(6)
                 Spacer()
-                Button(store.refreshingModels.contains(provider.id) ? "取消" : "刷新") {
+                Button {
                     if store.refreshingModels.contains(provider.id) { store.cancelModelRefresh(provider.id) }
                     else { store.refreshModels(provider.id) }
-                }.font(.caption).frame(minHeight: 40)
-                NavigationLink("管理", destination: ModelsView(providerID: provider.id).environmentObject(store)).font(.caption).frame(minHeight: 40)
+                } label: {
+                    Text(store.refreshingModels.contains(provider.id) ? "取消" : "刷新")
+                        .font(.caption).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                NavigationLink(destination: ModelsView(providerID: provider.id).environmentObject(store)) {
+                    Text("模型库").font(.caption).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.accessibilityLabel(Text(provider.name + " 模型库"))
             }
             if models.isEmpty {
-                Text("暂无匹配模型；可在管理中刷新或手动添加。").font(.caption).foregroundColor(.secondary)
+                Text("暂无匹配模型；可在模型库中刷新或手动添加。").font(.caption).foregroundColor(.secondary)
             }
             ForEach(models) { model in
                 modelRow(model, selected: selectedProviderID == provider.id && selectedModelID == model.id)
@@ -122,13 +127,14 @@ private struct ProviderModelSection: View {
                         Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accent).accessibilityLabel("当前模型")
                     }
                 }.foregroundColor(.primary).padding(.vertical, 10).padding(.leading, 14)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }.disabled(store.isGenerating).accessibilityIdentifier("choose-model-" + model.id)
             Button {
                 var updated = model; updated.favorite.toggle(); store.saveModel(updated, providerID: provider.id)
             } label: {
                 Image(systemName: model.favorite ? "star.fill" : "star")
                     .foregroundColor(model.favorite ? .yellow : .secondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel(model.favorite ? "取消收藏" : "收藏模型")
         }
         .background(selected ? Theme.selectedPill.opacity(0.65) : Theme.card).cornerRadius(18)

@@ -38,6 +38,32 @@ final class InteractionTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(input.value as? String, "帮我梳理一个复杂问题的思路\n\ndraft remains")
     }
+    func testConfiguredChatHasOneStopAndKeepsModelLibrary() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "0", "--ui-search-credential", "--ui-pending"]
+        app.launch()
+        let selector = app.buttons["model-selector"]
+        XCTAssertTrue(selector.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["configure-api"].exists)
+        let input = app.textViews["message-input"]
+        input.tap(); input.typeText("hello")
+        app.buttons["发送"].tap()
+        let stop = app.buttons["停止生成"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["停止"].exists)
+        XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
+        capture(app, name: "single-stop")
+        stop.tap()
+        XCTAssertTrue(app.buttons["发送"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["已停止 · 内容已保留"].waitForExistence(timeout: 5))
+        selector.tap()
+        let library = app.buttons["DeepSeek 模型库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        capture(app, name: "provider-model-library")
+        library.tap()
+        XCTAssertTrue(app.navigationBars["模型库"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["手动添加"].exists)
+    }
     func testWelcomeOpensProvidersAndSimpleAddFormDirectly() {
         let app = launch(0)
         app.buttons["configure-api"].tap()

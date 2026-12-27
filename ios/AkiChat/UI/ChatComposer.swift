@@ -78,11 +78,11 @@ struct ChatComposer: View {
                                 .foregroundColor((store.isGenerating || canSend) ? .white : .secondary.opacity(0.55))
                         }
                         .frame(width: 36, height: 36)
-                        .frame(width: 40, height: 40).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel(store.isGenerating ? "停止生成" : "发送")
                     .disabled(!store.isGenerating && !canSend)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 3) {
                     Button { onPhotos() } label: {
                         Image(systemName: "photo")
                             .font(.system(size: 16, weight: .medium))
@@ -90,7 +90,7 @@ struct ChatComposer: View {
                             .frame(width: 36, height: 34)
                             .background(Theme.elevated.opacity(0.7))
                             .clipShape(Circle())
-                            .frame(width: 40, height: 40).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .frame(minHeight: 40)
                     .disabled(store.isGenerating || store.provider?.supportsVision != true || draft.images.count >= 4)
@@ -106,7 +106,7 @@ struct ChatComposer: View {
                             .frame(width: 36, height: 34)
                             .background(Theme.elevated.opacity(0.7))
                             .clipShape(Circle())
-                            .frame(width: 40, height: 40).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.frame(minHeight: 40).accessibilityLabel("会话控制台")
                 }
             }
@@ -145,9 +145,6 @@ struct ChatComposer: View {
             GeminiSparkleView(size: 14, animated: true)
             Text(store.generationStatus).font(.caption).foregroundColor(.secondary).lineLimit(1)
             Spacer(minLength: 8)
-            Button("停止") { store.stop() }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color(UIColor.systemRed))
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
         .background(Theme.card).clipShape(Capsule())
@@ -157,11 +154,13 @@ struct ChatComposer: View {
     private func featureButton(_ title: String, symbol: String, active: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol).font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 11).padding(.vertical, 7)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.horizontal, 9).padding(.vertical, 7)
                 .foregroundColor(active ? Theme.accent : .secondary)
                 .background(active ? Theme.selectedPill : Theme.elevated.opacity(0.75))
                 .clipShape(Capsule())
-        }.frame(minHeight: 40).accessibilityIdentifier(id).accessibilityValue(active ? "已开启" : "已关闭")
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityIdentifier(id).accessibilityValue(active ? "已开启" : "已关闭")
     }
     private var thinkingActive: Bool { ThinkingPolicy.active(store.provider, store.current) }
     private var searchActive: Bool {

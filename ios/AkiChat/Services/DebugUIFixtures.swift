@@ -2,6 +2,15 @@
 import Foundation
 import UIKit
 
+// Keep a synthetic request open until the UI test taps Stop. Never contact a provider.
+final class PendingFixtureSender: ChatRequestSending {
+    func send(_ request: URLRequest, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void,
+              completion: @escaping (Result<ChatSnapshot, Error>) -> Void) {
+        onUpdate(ChatSnapshot(content: "Fixture partial"))
+    }
+    func cancel() {}
+}
+
 extension AppStore {
     /// Isolated in-memory data for UI automation. Compiled out of the Release IPA.
     static func uiFixtureDatabase() throws -> LocalDatabase? {

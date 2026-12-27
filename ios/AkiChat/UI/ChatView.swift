@@ -265,19 +265,11 @@ struct ChatView: View {
                 }.padding(.horizontal, 16).padding(.vertical, 2)
             }.padding(.horizontal, -16)
             if store.hasConfiguredCredential {
-                HStack(spacing: 10) {
-                    Button { openPanel(.characters) } label: {
-                        Label("角色库", systemImage: "person.crop.square")
-                            .font(.system(size: 13, weight: .medium)).foregroundColor(.primary)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Theme.card).clipShape(Capsule())
-                    }
-                    Button { openPanel(.providers) } label: {
-                        Label("管理 API", systemImage: "slider.horizontal.3")
-                            .font(.system(size: 13, weight: .medium)).foregroundColor(.secondary)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Theme.card).clipShape(Capsule())
-                    }.accessibilityIdentifier("configure-api")
+                Button { openPanel(.characters) } label: {
+                    Label("角色库", systemImage: "person.crop.square")
+                        .font(.system(size: 13, weight: .medium)).foregroundColor(.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Theme.card).clipShape(Capsule())
                 }
             }
             Text("密钥保存在设备 Keychain，聊天记录保存在本机。").font(.caption).foregroundColor(.secondary.opacity(0.85))

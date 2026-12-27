@@ -2,7 +2,16 @@ import SwiftUI
 
 @main
 struct AkiChatApp: App {
-    @StateObject private var store = AppStore()
+    @StateObject private var store = AkiChatApp.makeStore()
+    private static func makeStore() -> AppStore {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-fixture") && args.contains("--ui-pending") {
+            return AppStore(senderFactory: { PendingFixtureSender() })
+        }
+        #endif
+        return AppStore()
+    }
     init() {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
