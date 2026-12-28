@@ -308,6 +308,44 @@ final class TransportTests: XCTestCase {
             }
         }
     }
+    func testControlEventsDoNotPublishSnapshots() throws {
+        for (wire, event) in [(ChatWire.messages, #"{"type":"ping"}"#),
+                              (.responses, #"{"type":"response.in_progress"}"#)] {
+            var decoder = WireDecoder(wire)
+            var snapshot = ChatSnapshot(content: String(repeating: "长回答", count: 10000))
+            for _ in 0..<100 {
+                XCTAssertFalse(try decoder.consume(Data(event.utf8), streaming: true, snapshot: &snapshot))
+            }
+            // EOF still fails, but no blank update should be flushed by complete().
+            run(stream: true, wire: wire, chunks: [Data("data: \(event)\n\n".utf8)],
+                update: { _ in XCTFail("Control event reached the UI") }) { result in
+                if case .success = result { XCTFail("Missing terminal event") }
+            }
+        }
+    }
+
+    func testIncompleteResponsesPreserveDeltasAndUsage() {
+        let deltas = [
+            #"{"type":"response.reasoning_summary_text.delta","delta":"推理摘要"}"#,
+            #"{"type":"response.output_text.delta","delta":"原始回答"}"#
+        ]
+        for (reason, tail, expected) in [("max_output_tokens", "原始", "原始回答"),
+                                         ("other", "原始", "原始回答"),
+                                         ("other", "原始回答新增", "原始回答新增")] {
+            let end = #"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"\#(reason)"},"usage":{"input_tokens":5,"output_tokens":4},"output":[{"type":"reasoning","summary":[{"text":"推理"}]},{"type":"message","content":[{"type":"output_text","text":"\#(tail)"}]}]}}"#
+            let bytes = Data((deltas + [end]).map { "data: " + $0 + "\n\n" }.joined().utf8)
+            var latest = ChatSnapshot()
+            run(stream: true, wire: .responses, chunks: [bytes], update: { latest = $0 }) { result in
+                XCTAssertEqual(latest.content, expected)
+                XCTAssertEqual(latest.reasoning, "推理摘要")
+                XCTAssertEqual(latest.usage?.total_tokens, 9)
+                if reason == "max_output_tokens" {
+                    XCTAssertEqual(try? result.get().finishReason, "length")
+                } else if case .success = result { XCTFail("Unexpected completion") }
+            }
+        }
+    }
+
     func testRealDelegateStreamingWithFragmentedMock() {
         let data = Data("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"思考\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"回答\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":9}}\n\ndata: [DONE]\n\n".utf8)
         run(stream: true, chunks: data.map { Data([$0]) }) { result in

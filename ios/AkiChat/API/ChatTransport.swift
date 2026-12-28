@@ -97,8 +97,14 @@ final class ChatTransport: NSObject, URLSessionDataDelegate {
                     }
                     if decoder.wire == .chat { try consume(ChatEnvelope.decode(Data(event.utf8))) }
                     else {
-                        dirty = true
-                        try decoder.consume(Data(event.utf8), streaming: true, snapshot: &snapshot)
+                        do {
+                            let changed = try decoder.consume(Data(event.utf8), streaming: true, snapshot: &snapshot)
+                            if changed { dirty = true }
+                        } catch {
+                            // An incomplete terminal event can still carry additional output.
+                            dirty = true
+                            throw error
+                        }
                         sawDone = decoder.ended
                     }
                 }

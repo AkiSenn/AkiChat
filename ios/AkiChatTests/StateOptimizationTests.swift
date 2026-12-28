@@ -18,6 +18,11 @@ final class StateOptimizationTests: XCTestCase {
         let store = AppStore(database: db); flush(store)
         let count = store.chat.reconciliationCount, rows = store.chat.rows
         store.selectModel(providerID: p.id, modelID: p.modelID)
+        store.updateConversationOption(\.context.calibration, 1.25)
+        let revision = store.renderRevision
+        store.selectModel(providerID: p.id, modelID: p.modelID)
+        XCTAssertEqual(store.current?.options.context.calibration, 1.25)
+        XCTAssertEqual(store.renderRevision, revision)
         store.setThinking(false); store.setEffort(.low)
         store.updateConversationOption(\.systemPrompt, "changed")
         XCTAssertEqual(store.chat.reconciliationCount, count)

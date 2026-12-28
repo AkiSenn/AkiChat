@@ -46,6 +46,8 @@ final class AppStore: ObservableObject {
     private let searchFactory: (String) -> SearchProviderService
     private let senderFactory: () -> ChatRequestSending
     private var generationID: UUID?
+    // Until a retry has new text, keep the prior answer in storage and exports.
+    private var retryAnswerID: UUID?
     private var saveWork: DispatchWorkItem?
     private var lastCheckpoint = Date.distantPast
     private var lifecycle: AnyCancellable?
@@ -157,7 +159,7 @@ final class AppStore: ObservableObject {
             snapshot[index].draft = composer.text
             snapshot[index].draftImages = composer.images
             // The persisted checkpoint can lag the visible stream by two seconds.
-            if let live = run?.conversation, live.id == selectedID {
+            if let live = run?.conversation, live.id == selectedID, !awaitingReplacement(live.messages) {
                 snapshot[index].messages = live.messages
             }
         }
@@ -304,10 +306,17 @@ final class AppStore: ObservableObject {
     func selectProvider(_ id: UUID) { guard !isGenerating else { return }; mutate(messagesChanged: false) { $0.providerID = id; $0.options.modelID = nil }; persist() }
     func selectModel(providerID: UUID, modelID: String) {
         guard !isGenerating, let base = providers.first(where: { $0.id == providerID }), let model = models(for: providerID).first(where: { $0.id == modelID }) else { return }
+        // Tapping the already pinned model only dismisses the sheet. Do not
+        // reset its context calibration or rewrite the conversation shard.
         let resolved = model.apply(to: base)
+        if let c = current, c.providerID == providerID, c.options.modelID == modelID,
+           resolved.options.supportsTools || (!c.options.toolsEnabled && c.options.searchMode != .automatic) { return }
         var disabledAutoSearch = false
         mutate(messagesChanged: false) {
-            $0.providerID = providerID; $0.options.modelID = modelID; $0.options.context.calibration = nil
+            if $0.providerID != providerID || ($0.options.modelID ?? base.modelID) != modelID {
+                $0.options.context.calibration = nil
+            }
+            $0.providerID = providerID; $0.options.modelID = modelID
             if !resolved.options.supportsTools {
                 $0.options.toolsEnabled = false
                 if $0.options.searchMode == .automatic {
@@ -542,6 +551,14 @@ final class AppStore: ObservableObject {
               let userIndex = messages[...index].lastIndex(where: { $0.role == .user }) else { return }
         do { try validateReadyToSend(hasImages: !messages[userIndex].images.isEmpty) }
         catch { notice = error.localizedDescription; return }
+        let answer = messages[index]
+        if index == messages.count - 1, index == userIndex + 1, answer.role == .assistant,
+           !answer.content.isEmpty || !answer.reasoning.isEmpty,
+           current?.activeSummary?.coveredMessageIDs.contains(id) != true {
+            retryAnswerID = id
+            chat.requestLatest(); beginGeneration()
+            return
+        }
         mutate { c in
             let removed = Set(c.messages[(userIndex + 1)...].map(\.id))
             if c.activeSummary?.coveredMessageIDs.contains(where: { removed.contains($0) }) == true { c.activeSummaryID = nil }
@@ -550,8 +567,29 @@ final class AppStore: ObservableObject {
         }
         chat.requestLatest(); beginGeneration()
     }
+    private var requestConversation: Conversation? {
+        guard var c = current else { return nil }
+        if let id = retryAnswerID, c.messages.last?.id == id { c.messages.removeLast() }
+        return c
+    }
+    private func awaitingReplacement(_ messages: [Message]) -> Bool {
+        guard retryAnswerID != nil else { return false }
+        guard let last = messages.last, last.role == .assistant else { return true }
+        return last.content.isEmpty && last.reasoning.isEmpty && last.toolCalls?.isEmpty != false
+    }
+    private func keepPreviousAnswer(after error: Error) {
+        if (error as? URLError)?.code != .cancelled {
+            let explanation = "重新生成失败，已保留上次回答。\n" + error.localizedDescription
+            if let i = messages.indices.last, messages[i].state == .failed {
+                mutate { $0.messages[i].error = explanation }
+            } else {
+                notice = explanation
+            }
+        }
+        retryAnswerID = nil
+    }
     private func beginGeneration() {
-        guard let p = provider, let c = current else { return }
+        guard let p = provider, let c = requestConversation else { return }
         let token = UUID(); generationID = token; isGenerating = true; lastCheckpoint = Date()
         persist(immediate: true)
         if ContextManager.shouldCompress(provider: p, conversation: c, settings: settings, tools: (c.options.toolsEnabled || c.options.searchMode != .off) && p.options.supportsTools) {
@@ -559,7 +597,7 @@ final class AppStore: ObservableObject {
         } else { startRun(token: token) }
     }
     private func startRun(token: UUID) {
-        guard generationID == token, let p = provider, let c = current else { return }
+        guard generationID == token, let p = provider, let c = requestConversation else { return }
         do {
             let key = try KeychainStore.read(p.apiKeyReference) ?? ""
             let needsSearch = c.options.searchMode != .off
@@ -575,15 +613,22 @@ final class AppStore: ObservableObject {
             let executor = BuiltInToolExecutor(options: c.options, search: search, count: settings.options.searchCount)
             let run = ChatRun(provider: p, key: key, conversation: c, settings: settings, executor: executor, canSearch: search != nil, searchService: search, searchCount: settings.options.searchCount, senderFactory: senderFactory, update: { [weak self] messages, status in
                 guard let self = self, self.generationID == token else { return }
-                self.chat.receive(messages)
                 if self.generationStatus != status { self.generationStatus = status }
+                guard !self.awaitingReplacement(messages) else { return }
+                if self.retryAnswerID != nil { self.retryAnswerID = nil }
+                self.chat.receive(messages)
                 if Date().timeIntervalSince(self.lastCheckpoint) >= 2 {
                     self.mutate(messagesChanged: false) { $0.messages = messages; $0.updatedAt = Date() }
                     self.lastCheckpoint = Date(); self.persist(immediate: true)
                 }
             }, completion: { [weak self] result in
                 guard let self = self, self.generationID == token else { return }
-                if let latest = self.run?.conversation.messages { self.mutate { $0.messages = latest; $0.updatedAt = Date() } }
+                if case .failure(let error) = result, self.retryAnswerID != nil {
+                    self.keepPreviousAnswer(after: error)
+                } else if let latest = self.run?.conversation.messages {
+                    self.retryAnswerID = nil
+                    self.mutate { $0.messages = latest; $0.updatedAt = Date() }
+                }
                 if case .success(let messages) = result, let actual = messages.last?.usage?.prompt_tokens,
                    let estimate = self.run?.lastPromptEstimate, estimate > 0 {
                     self.mutate(messagesChanged: false) { c in c.options.context.calibration = min(2, max(0.5, (c.options.context.calibration ?? 1) * Double(actual) / Double(estimate))) }
@@ -593,7 +638,8 @@ final class AppStore: ObservableObject {
             })
             self.run = run; run.start()
         } catch {
-            mutate { $0.messages.append(Message(role: .assistant, content: "", state: .failed, error: error.localizedDescription)) }
+            if retryAnswerID != nil { keepPreviousAnswer(after: error) }
+            else { mutate { $0.messages.append(Message(role: .assistant, content: "", state: .failed, error: error.localizedDescription)) } }
             generationStatus = error.localizedDescription; isGenerating = false; generationID = nil; persist(immediate: true)
         }
     }
@@ -603,7 +649,7 @@ final class AppStore: ObservableObject {
         summarize(token: token, continueChat: false)
     }
     private func summarize(token: UUID, continueChat: Bool) {
-        guard generationID == token, let c = current else { return }
+        guard generationID == token, let c = requestConversation else { return }
         do {
             guard settings.options.externalConsent else { throw AppError.validation("摘要会额外发送历史内容到所选模型并产生费用，请先在高级设置中启用同意开关。") }
             let p: Provider
@@ -657,6 +703,7 @@ final class AppStore: ObservableObject {
         guard isGenerating else { return }
         let activeRun = run; let activeCompression = compression
         activeRun?.cancel(); activeCompression?.cancel()
+        retryAnswerID = nil
         if isGenerating {
             run = nil; compression = nil; generationID = nil; isGenerating = false; generationStatus = "已停止"
             mutate { c in for i in c.messages.indices where c.messages[i].state == .generating { c.messages[i].state = .stopped } }

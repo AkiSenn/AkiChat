@@ -13,7 +13,14 @@ struct WireDecoder {
 
     init(_ wire: ChatWire) { self.wire = wire }
 
-    mutating func consume(_ data: Data, streaming: Bool, snapshot: inout ChatSnapshot) throws {
+    // Both protocols append deltas until the terminal event. Track lengths instead
+    // of retaining a second snapshot (which would copy long strings on append).
+    @discardableResult
+    mutating func consume(_ data: Data, streaming: Bool, snapshot: inout ChatSnapshot) throws -> Bool {
+        let textBytes = snapshot.content.utf8.count
+        let reasoningBytes = snapshot.reasoning.utf8.count
+        let previousUsage = snapshot.usage
+        let previousFinish = snapshot.finishReason
         guard let event = try? JSONSerialization.jsonObject(with: data) as? Object else { throw AppError.malformed }
         let type = event["type"] as? String ?? ""
         guard type != "error", type != "response.failed", !(event["error"] is Object) else {
@@ -27,6 +34,8 @@ struct WireDecoder {
         guard snapshot.content.utf8.count + snapshot.reasoning.utf8.count <= 8 * 1024 * 1024 else {
             throw AppError.validation("回答超过客户端长度限制。")
         }
+        return ended || snapshot.content.utf8.count != textBytes || snapshot.reasoning.utf8.count != reasoningBytes ||
+            snapshot.usage != previousUsage || snapshot.finishReason != previousFinish
     }
 
     private mutating func usage(_ object: Object, _ snapshot: inout ChatSnapshot) {
@@ -120,12 +129,20 @@ struct WireDecoder {
             default: throw AppError.validation("此协议暂不支持该输出或工具调用。")
             }
         }
-        if !final.content.isEmpty { snapshot.content = final.content }
-        if !final.reasoning.isEmpty { snapshot.reasoning = final.reasoning }
         let status = response["status"] as? String
         if status == "completed" && (!stream || type == "response.completed") {
+            // Only a confirmed completion may replace the provisional deltas.
+            if !final.content.isEmpty { snapshot.content = final.content }
+            if !final.reasoning.isEmpty { snapshot.reasoning = final.reasoning }
             snapshot.finishReason = "stop"
-        } else if status == "incomplete", (response["incomplete_details"] as? Object)?["reason"] as? String == "max_output_tokens" {
+        } else if status == "incomplete" && (!stream || type == "response.incomplete") {
+            // A partial output can be an older prefix of what was already displayed.
+            // Accept extensions, but never truncate or duplicate the received text.
+            if final.content.hasPrefix(snapshot.content) { snapshot.content = final.content }
+            if final.reasoning.hasPrefix(snapshot.reasoning) { snapshot.reasoning = final.reasoning }
+            guard (response["incomplete_details"] as? Object)?["reason"] as? String == "max_output_tokens" else {
+                throw AppError.interrupted
+            }
             snapshot.finishReason = "length"
         } else { throw AppError.interrupted }
         ended = true

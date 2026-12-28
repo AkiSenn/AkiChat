@@ -6,6 +6,9 @@ import UIKit
 final class PendingFixtureSender: ChatRequestSending {
     func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void,
               completion: @escaping (Result<ChatSnapshot, Error>) -> Void) {
+        // Simulate a model switch followed by a retry still waiting for its first token.
+        if let body = request.httpBody, let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+           fields["model"] as? String == "deepseek-v4-pro" { return }
         onUpdate(ChatSnapshot(content: "Fixture partial"))
     }
     func cancel() {}

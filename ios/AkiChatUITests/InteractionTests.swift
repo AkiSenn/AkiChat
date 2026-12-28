@@ -81,6 +81,18 @@ final class InteractionTests: XCTestCase {
         stop.tap()
         XCTAssertTrue(app.buttons["发送"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["已停止 · 内容已保留"].waitForExistence(timeout: 5))
+        input.tap(); input.typeText("next draft")
+        selector.tap()
+        app.buttons["choose-model-deepseek-v4-pro"].tap()
+        let retry = app.buttons["重试回答"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        retry.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["已停止 · 内容已保留"].exists)
+        stop.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.value as? String, "next draft")
+        XCTAssertTrue(selector.label.contains("deepseek-v4-pro"))
         selector.tap()
         let library = app.buttons["DeepSeek 模型库"]
         XCTAssertTrue(library.waitForExistence(timeout: 5))

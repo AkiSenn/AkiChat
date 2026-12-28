@@ -187,6 +187,9 @@ final class PerformanceRegressionTests: XCTestCase {
         sender.finish?(.failure(URLError(.timedOut)))
         let timeout = try XCTUnwrap(store.messages.last)
         XCTAssertTrue(timeout.error?.contains("超时") == true)
+        XCTAssertEqual(timeout.id, failed.id)
+        XCTAssertEqual(timeout.content, "partial")
+        XCTAssertEqual(store.chat.rows.last?.message.content, "partial")
         XCTAssertEqual(store.messages.filter { $0.content == "second question" }.count, 1)
         store.regenerate(from: timeout.id)
         sender.finish?(.success(ChatSnapshot(content: "recovered")))
@@ -197,6 +200,47 @@ final class PerformanceRegressionTests: XCTestCase {
         sender.finish?(.success(ChatSnapshot(content: "replacement")))
         XCTAssertEqual(store.messages.map(\.content), [original[0].content, "replacement"])
         XCTAssertEqual(store.draft, "unsent")
+    }
+    func testRetryAfterModelChangeKeepsStoppedAnswerUntilNewOutput() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek
+        p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let models = [p.modelID, "deepseek-v4-pro"].map { ModelRecord(id: $0, name: $0) }
+        try db.save([ModelCatalog(id: p.id, models: models)], key: "catalogs.v2")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        store.setDraft("question"); store.send()
+        sender.update?(ChatSnapshot(content: "previous answer"))
+        store.stop()
+        let original = store.messages
+        store.setDraft("next draft")
+        store.selectModel(providerID: p.id, modelID: models[1].id)
+        let id = try XCTUnwrap(original.last?.id)
+        store.regenerate(from: id)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(sender.body)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, models[1].id)
+        let sent = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(sent.filter { $0["role"] as? String == "user" }.count, 1)
+        XCTAssertFalse(sent.contains { $0["role"] as? String == "assistant" })
+        sender.update?(ChatSnapshot())
+        XCTAssertEqual(store.exportConversations().first?.messages, original)
+        let saved = expectation(description: "retry checkpoint")
+        store.flushPersistence { saved.fulfill() }
+        wait(for: [saved], timeout: 3)
+        XCTAssertEqual(try db.loadConversations()?.first?.messages.last?.content, "previous answer")
+        store.stop()
+        XCTAssertEqual(store.messages, original)
+        XCTAssertEqual(store.chat.rows.last?.id, id)
+        store.regenerate(from: id)
+        sender.update?(ChatSnapshot(content: "new answer"))
+        XCTAssertEqual(store.chat.rows.last?.message.content, "new answer")
+        store.stop()
+        XCTAssertEqual(store.messages.map(\.content), ["question", "new answer"])
+        XCTAssertEqual(store.draft, "next draft")
+        XCTAssertEqual(store.provider?.modelID, models[1].id)
     }
     func testColdStreamCoalescesBeforeFirstRenderAndFinishesWithLatestText() {
         let document = MarkdownDocument()
@@ -370,6 +414,7 @@ private final class PerformanceSender: ChatRequestSending {
     var finish: ((Result<ChatSnapshot, Error>) -> Void)?
     var cancelled = false
     var requests = 0
-    func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { requests += 1; update = onUpdate; finish = completion }
+    var body: Data?
+    func send(_ request: URLRequest, wire: ChatWire, stream: Bool, onUpdate: @escaping (ChatSnapshot) -> Void, completion: @escaping (Result<ChatSnapshot, Error>) -> Void) { requests += 1; body = request.httpBody; update = onUpdate; finish = completion }
     func cancel() { cancelled = true }
 }
