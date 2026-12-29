@@ -213,27 +213,65 @@ final class FeaturePanelTests: XCTestCase {
             c.options.searchTool = queryEnabled
             try db.save([p, source], key: "providers.v1"); try db.save([c], key: "conversations.v1"); try db.save(settings, key: "settings.v1")
             try db.save([ModelCatalog(id: p.id, models: [ModelRecord(id: "plain", name: "Plain")])], key: "catalogs.v2")
-            let done = expectation(description: "store result")
             var factoryCalls = 0
             let store = AppStore(database: db, senderFactory: {
                 ScriptedSender { request, completion in
-                    XCTAssertTrue(shouldSearch); XCTAssertEqual(request.url?.host, "hub.invalid")
+                    XCTAssertEqual(request.url?.host, "hub.invalid")
                     XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer hub-chat-key")
                     var reply = ChatSnapshot(); reply.content = "done"; DispatchQueue.main.async { completion(.success(reply)) }
                 }
             }, searchFactory: { key in factoryCalls += 1; XCTAssertEqual(key, "official-search-key"); return search })
             XCTAssertEqual(store.searchReady, shouldSearch)
-            let sink = store.$isGenerating.dropFirst().sink { if !$0 { done.fulfill() } }
-            store.setDraft("question"); store.send(); wait(for: [done], timeout: 3); sink.cancel()
-            XCTAssertEqual(factoryCalls, shouldSearch ? 1 : 0); XCTAssertEqual(search.queries.count, shouldSearch ? 1 : 0)
-            XCTAssertEqual(store.messages.first?.content, "question")
-            if !consent { XCTAssertTrue(store.generationStatus.contains("同意")) }
-            if !queryEnabled {
-                XCTAssertTrue(store.generationStatus.contains("搜索查询"))
+            store.setDraft("question")
+            if !shouldSearch {
+                store.send()
+                XCTAssertFalse(store.isGenerating)
+                XCTAssertTrue(store.messages.isEmpty)
+                XCTAssertEqual(store.draft, "question")
+                XCTAssertEqual(factoryCalls, 0)
+                XCTAssertTrue(search.queries.isEmpty)
+                XCTAssertTrue(store.notice?.contains(consent ? "搜索查询" : "同意") == true)
+                store.notice = nil
+                store.updateGlobalOption(\.searchConsent, Optional(true))
                 store.updateConversationOption(\.searchTool, true)
                 XCTAssertTrue(store.searchReady)
             }
+            let done = expectation(description: "store result")
+            let sink = store.$isGenerating.dropFirst().sink { if !$0 { done.fulfill() } }
+            store.send(); wait(for: [done], timeout: 3); sink.cancel()
+            XCTAssertEqual(factoryCalls, 1)
+            XCTAssertEqual(search.queries.count, 1)
+            XCTAssertTrue(store.draft.isEmpty)
+            XCTAssertEqual(store.messages.filter { $0.role == .user }.map(\.content), ["question"])
         }
+    }
+
+    func testMissingSearchSourcePreservesDraftAndAttachmentAcrossRestart() throws {
+        var p = Provider(name: "Vision", baseURL: "https://mock.invalid/v1", modelID: "vision", displayName: "Vision")
+        p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        var model = ModelRecord(id: p.modelID, name: "Vision")
+        model.discovered.vision = true
+        let db = RecordingDatabase()
+        try db.save([p], key: "providers.v1")
+        try db.save([ModelCatalog(id: p.id, models: [model])], key: "catalogs.v2")
+        let store = AppStore(database: db, senderFactory: {
+            ScriptedSender { _, _ in XCTFail("Unexpected model request") }
+        })
+        store.updateGlobalOption(\.searchConsent, Optional(true))
+        store.setSearchMode(.always)
+        let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
+        store.addImage(image, to: try XCTUnwrap(store.selectedID))
+        store.setDraft("  unsent  ")
+        store.send()
+        XCTAssertTrue(store.notice?.contains("搜索密钥") == true)
+        XCTAssertTrue(store.messages.isEmpty)
+        flush(store)
+        let restored = AppStore(database: db)
+        XCTAssertEqual(restored.draft, "  unsent  ")
+        XCTAssertEqual(restored.draftImages, [image])
+        XCTAssertTrue(restored.messages.isEmpty)
     }
 }
 

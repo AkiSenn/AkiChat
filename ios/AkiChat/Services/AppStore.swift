@@ -528,10 +528,20 @@ final class AppStore: ObservableObject {
         if let selectedID = selectedID { dirtyConversationIDs.insert(selectedID) }
         persist()
     }
+    private func validatedSearchKey(for c: Conversation, provider p: Provider) throws -> String? {
+        guard c.options.searchMode != .off else { return nil }
+        guard c.options.searchMode != .automatic || p.options.supportsTools else { throw AppError.validation("当前模型不支持自动搜索，请在联网面板选择每次消息都搜索，或关闭联网。") }
+        guard searchConsent else { throw AppError.validation("请在联网面板同意外部搜索；未发起搜索请求。") }
+        guard c.options.searchTool else { throw AppError.validation("请在联网面板开启搜索查询。") }
+        guard let source = searchProvider,
+              let searchKey = try KeychainStore.read(source.apiKeyReference), !searchKey.isEmpty else { throw AppError.validation("请在联网面板添加 DeepSeek 搜索密钥；聊天模型可使用其他服务商。") }
+        return searchKey
+    }
     private func validateReadyToSend(hasImages: Bool) throws {
-        guard let p = provider, !p.modelID.isEmpty else { throw AppError.validation("请先选择模型") }
+        guard let p = provider, !p.modelID.isEmpty, let c = current else { throw AppError.validation("请先选择模型") }
         _ = try p.apiRequest(key: KeychainStore.read(p.apiKeyReference) ?? "")
         if hasImages && !p.supportsVision { throw AppError.validation("当前模型不支持图片，请切换模型或移除附件。") }
+        _ = try validatedSearchKey(for: c, provider: p)
     }
     func send() {
         guard !isGenerating else { return }
@@ -633,16 +643,8 @@ final class AppStore: ObservableObject {
         guard generationID == token, let p = provider, let c = requestConversation else { return }
         do {
             let key = try KeychainStore.read(p.apiKeyReference) ?? ""
-            let needsSearch = c.options.searchMode != .off
-            var search: SearchProviderService?
-            if needsSearch {
-                guard c.options.searchMode != .automatic || p.options.supportsTools else { throw AppError.validation("当前模型不支持自动搜索，请在联网面板选择每次消息都搜索，或关闭联网。") }
-                guard searchConsent else { throw AppError.validation("请在联网面板同意外部搜索；未发起搜索请求。") }
-                guard c.options.searchTool else { throw AppError.validation("请在联网面板开启搜索查询。") }
-                guard let source = searchProvider,
-                      let searchKey = try KeychainStore.read(source.apiKeyReference), !searchKey.isEmpty else { throw AppError.validation("请在联网面板添加 DeepSeek 搜索密钥；聊天模型可使用其他服务商。") }
-                search = searchFactory(searchKey)
-            }
+            // Recheck after any asynchronous context compression.
+            let search = try validatedSearchKey(for: c, provider: p).map(searchFactory)
             let executor = BuiltInToolExecutor(options: c.options, search: search, count: settings.options.searchCount)
             let run = ChatRun(provider: p, key: key, conversation: c, settings: settings, executor: executor, canSearch: search != nil, searchService: search, searchCount: settings.options.searchCount, senderFactory: senderFactory, update: { [weak self] messages, status in
                 guard let self = self, self.generationID == token else { return }
