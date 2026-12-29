@@ -138,8 +138,13 @@ struct WireDecoder {
         } else if status == "incomplete" && (!stream || type == "response.incomplete") {
             // A partial output can be an older prefix of what was already displayed.
             // Accept extensions, but never truncate or duplicate the received text.
-            if final.content.hasPrefix(snapshot.content) { snapshot.content = final.content }
-            if final.reasoning.hasPrefix(snapshot.reasoning) { snapshot.reasoning = final.reasoning }
+            // A delta can end inside a grapheme (e.g. before an emoji modifier).
+            // Keep canonical character matches as well as literal byte prefixes.
+            func extendsDelta(_ text: String, _ delta: String) -> Bool {
+                text.utf8.starts(with: delta.utf8) || text.hasPrefix(delta)
+            }
+            if extendsDelta(final.content, snapshot.content) { snapshot.content = final.content }
+            if extendsDelta(final.reasoning, snapshot.reasoning) { snapshot.reasoning = final.reasoning }
             guard (response["incomplete_details"] as? Object)?["reason"] as? String == "max_output_tokens" else {
                 throw AppError.interrupted
             }

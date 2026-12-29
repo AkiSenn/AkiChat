@@ -379,6 +379,22 @@ final class TransportTests: XCTestCase {
         }
     }
 
+    func testIncompleteResponsesExtendSplitGraphemes() {
+        let events = [
+            #"{"type":"response.output_text.delta","delta":"工作👩"}"#,
+            #"{"type":"response.reasoning_summary_text.delta","delta":"好👍"}"#,
+            #"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"工作👩‍💻完成"}]},{"type":"reasoning","summary":[{"type":"summary_text","text":"好👍🏽继续"}]}]}}"#
+        ]
+        let bytes = Data(events.map { "data: " + $0 + "\n\n" }.joined().utf8)
+        for chunks in [[bytes], bytes.map { Data([$0]) }] {
+            run(stream: true, wire: .responses, chunks: chunks) { result in
+                XCTAssertEqual(try? result.get().content, "工作👩‍💻完成")
+                XCTAssertEqual(try? result.get().reasoning, "好👍🏽继续")
+                XCTAssertEqual(try? result.get().finishReason, "length")
+            }
+        }
+    }
+
     func testIncompleteResponsesPreserveDeltasAndUsage() {
         let deltas = [
             #"{"type":"response.reasoning_summary_text.delta","delta":"推理摘要"}"#,
