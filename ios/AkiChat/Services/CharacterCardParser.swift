@@ -38,16 +38,25 @@ enum CharacterCardParser {
         let root = try object(data)
         guard let spec = root["spec"] as? String, let version = root["spec_version"] as? String,
               (spec == "chara_card_v2" && version == "2.0") || (spec == "chara_card_v3" && version == "3.0") else { throw CharacterImportError.unsupported }
-        guard let value = root["data"] as? [String: Any] else { throw CharacterImportError.invalid }
+        guard let value = root["data"] as? [String: Any] else {
+            throw CharacterImportError.field("data", "请将角色基础字段放在 data 对象内。")
+        }
         func text(_ key: String, required: Bool = false) throws -> String {
             let entry = value[key]
-            if (entry == nil || entry is NSNull) && !required { return "" }
-            guard let text = entry as? String else { throw CharacterImportError.invalid }
+            if entry == nil || entry is NSNull {
+                guard required else { return "" }
+                throw CharacterImportError.field("data." + key, "缺少必填文本字段。")
+            }
+            guard let text = entry as? String else {
+                throw CharacterImportError.field("data." + key, "请使用字符串。")
+            }
             guard text.utf8.count <= 65536 else { throw CharacterImportError.limit("单项文字最多 64 KiB") }
             return text
         }
         let name = try text("name", required: true).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 100 else { throw CharacterImportError.invalid }
+        guard !name.isEmpty, name.count <= 100 else {
+            throw CharacterImportError.field("data.name", "去除首尾空白后，角色名应为 1 至 100 个字符。")
+        }
         var book: CharacterBook?
         if let raw = value["character_book"], !(raw is NSNull) {
             guard let raw = raw as? [String: Any], let rows = raw["entries"] as? [[String: Any]] else { throw CharacterImportError.invalid }

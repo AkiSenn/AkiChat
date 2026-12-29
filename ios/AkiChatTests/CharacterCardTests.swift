@@ -186,6 +186,41 @@ final class CharacterCardTests: XCTestCase {
         XCTAssertNil(decoded.first(where: { $0.id == ordinaryID })?.character)
         restarted.selectConversation(ordinaryID); XCTAssertNil(restarted.current?.character)
     }
+    func testJSONFileImportReportsMissingGreetingWithoutExposingCardText() throws {
+        var root = try CharacterCardParser.object(Self.fixture())
+        var fields = try XCTUnwrap(root["data"] as? [String: Any])
+        fields.removeValue(forKey: "first_mes")
+        root["data"] = fields
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try JSONSerialization.data(withJSONObject: root).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let done = expectation(description: "invalid JSON card")
+        CharacterImportService.load(file) { result in
+            defer { done.fulfill() }
+            guard case .failure(let error) = result else { return XCTFail("Missing first_mes accepted") }
+            XCTAssertTrue(error.localizedDescription.contains("data.first_mes"))
+            XCTAssertTrue(error.localizedDescription.contains("缺少"))
+            XCTAssertFalse(error.localizedDescription.contains("AUTHOR_NOT_SENT"))
+        }
+        wait(for: [done], timeout: 3)
+    }
+
+    func testGreetingTypeErrorAndEmptyStringAreDistinct() throws {
+        var root = try CharacterCardParser.object(Self.fixture(version: 3))
+        var fields = try XCTUnwrap(root["data"] as? [String: Any])
+        fields["first_mes"] = ["synthetic"]
+        root["data"] = fields
+        XCTAssertThrowsError(try CharacterCardParser.parse(JSONSerialization.data(withJSONObject: root))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("data.first_mes"))
+            XCTAssertTrue(error.localizedDescription.contains("字符串"))
+        }
+        fields["first_mes"] = ""
+        root["data"] = fields
+        let card = try CharacterCardParser.parse(JSONSerialization.data(withJSONObject: root))
+        XCTAssertEqual(card.record.fields.firstMessage, "")
+        XCTAssertEqual(card.record.fields.alternateGreetings.count, 1)
+    }
+
     func testOriginalPNGFileImportAndAssetStorageAreLossless() throws {
         let png = Self.embedded([Self.chunk("tEXt", Data("chara\0".utf8) + (try Self.fixture()).base64EncodedData())])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
