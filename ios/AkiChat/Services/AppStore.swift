@@ -563,7 +563,7 @@ final class AppStore: ObservableObject {
         }
         mutate { c in
             let affected = Set(c.messages[index...].map(\.id))
-            if c.activeSummary?.coveredMessageIDs.contains(where: { affected.contains($0) }) == true { c.activeSummaryID = nil }
+            c.invalidateSummaries(affecting: affected)
             c.messages[index].content = trimmed
             c.messages.removeSubrange((index + 1)..<c.messages.count)
             c.updatedAt = Date()
@@ -594,7 +594,7 @@ final class AppStore: ObservableObject {
         }
         mutate { c in
             let removed = Set(c.messages[(userIndex + 1)...].map(\.id))
-            if c.activeSummary?.coveredMessageIDs.contains(where: { removed.contains($0) }) == true { c.activeSummaryID = nil }
+            c.invalidateSummaries(affecting: removed)
             c.messages.removeSubrange((userIndex + 1)..<c.messages.count)
             c.updatedAt = Date()
         }
@@ -714,7 +714,10 @@ final class AppStore: ObservableObject {
             else { isGenerating = false; generationID = nil }
         }
     }
-    func activateSummary(_ id: UUID?) { mutate(messagesChanged: false) { $0.activeSummaryID = id }; persist(immediate: true) }
+    func activateSummary(_ id: UUID?) {
+        if let id = id, current?.summaries?.contains(where: { $0.id == id }) != true { return }
+        mutate(messagesChanged: false) { $0.activeSummaryID = id }; persist(immediate: true)
+    }
     func rollbackSummary() {
         guard let c = current, let versions = c.summaries, let index = versions.firstIndex(where: { $0.id == c.activeSummaryID }) else { return }
         activateSummary(index > 0 ? versions[index - 1].id : nil)

@@ -75,6 +75,54 @@ final class ContextTests: XCTestCase {
         settings.options.promptEnabled = false
         XCTAssertEqual(PromptResolver.effective(provider: p, conversation: c, settings: settings), "")
     }
+    func testHistoryRewriteCannotRestoreStaleSummaryIntoRequest() throws {
+        var provider = Provider.deepSeek
+        provider.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: provider.apiKeyReference)
+        defer { try? KeychainStore.delete(provider.apiKeyReference) }
+        for edit in [true, false] {
+            let db = try LocalDatabase(inMemory: true)
+            var c = history(5)
+            c.providerID = provider.id
+            c.options.context.strategy = .summary
+            c.options.context.autoCompress = false
+            func version(_ text: String, _ count: Int) -> SummaryVersion {
+                SummaryVersion(text: text, coveredMessageIDs: c.messages.prefix(count).map(\.id),
+                               providerID: provider.id, modelID: provider.modelID)
+            }
+            let valid = version("VALID_PREFIX", 2)
+            let old = version("STALE_OLD", 4)
+            let latest = version("STALE_LATEST", 6)
+            c.summaries = [valid, old, latest]
+            c.activeSummaryID = edit ? latest.id : valid.id
+            try db.save([provider], key: "providers.v1")
+            try db.save([c], key: "conversations.v1")
+            var body = ""
+            let store = AppStore(database: db, senderFactory: {
+                ScriptedSender { request, _ in
+                    body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                }
+            })
+            if edit {
+                XCTAssertTrue(store.editAndResend(c.messages[2].id, text: "REWRITTEN", confirmedRemoval: true))
+            } else {
+                store.regenerate(from: c.messages[3].id, confirmedRemoval: true)
+            }
+            XCTAssertFalse(body.isEmpty)
+            XCTAssertFalse(body.contains("STALE_"))
+            XCTAssertEqual(body.contains("VALID_PREFIX"), !edit)
+            store.stop()
+            XCTAssertEqual(store.current?.summaries?.map(\.id), [valid.id])
+            store.activateSummary(valid.id)
+            store.activateSummary(old.id)
+            store.activateSummary(latest.id)
+            let restored = try XCTUnwrap(store.current)
+            XCTAssertEqual(restored.activeSummaryID, valid.id)
+            let plan = try ContextManager.plan(provider: provider, conversation: restored, settings: AppSettings(), tools: false)
+            XCTAssertEqual(plan.summary, "VALID_PREFIX")
+        }
+    }
+
     func testSummaryRollbackAndOriginalMessages() throws {
         let db = try LocalDatabase(inMemory: true)
         var c = history(3)

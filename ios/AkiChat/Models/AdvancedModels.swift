@@ -228,6 +228,16 @@ extension Conversation {
         return copy
     }
 
+    // An edit can keep the original message ID while changing its content.
+    // Invalidate every overlapping version before it can be restored or forked.
+    mutating func invalidateSummaries(affecting ids: Set<UUID>) {
+        guard !ids.isEmpty, summaries?.isEmpty == false else { return }
+        summaries?.removeAll { version in
+            version.coveredMessageIDs.contains { ids.contains($0) }
+        }
+        if activeSummary == nil { activeSummaryID = nil }
+    }
+
     var activeSummary: SummaryVersion? { summaries?.first { $0.id == activeSummaryID } }
 }
 extension AppSettings {
