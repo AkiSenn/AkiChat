@@ -97,7 +97,7 @@ struct ChatComposer: View {
                     .accessibilityLabel("从相册添加图片")
                     .accessibilityHint(store.provider?.supportsVision == true ? (draft.images.count >= 4 ? "已达到最多四张图片上限" : "最多四张") : "当前模型不支持图片，请切换模型")
                     featureButton(thinkingLabel, symbol: "sparkles", active: thinkingActive, id: "thinking-button", action: onThinking)
-                    featureButton(store.current?.options.searchMode == .always ? "每次搜索" : "联网", symbol: "globe", active: searchActive, id: "search-button", action: onSearch)
+                    featureButton(store.current?.options.searchMode == .always ? "每次搜索" : "联网", symbol: "globe", active: store.searchReady, id: "search-button", action: onSearch)
                     Spacer(minLength: 4)
                     Button { onAdvanced() } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -163,10 +163,6 @@ struct ChatComposer: View {
         }.accessibilityIdentifier(id).accessibilityValue(active ? "已开启" : "已关闭")
     }
     private var thinkingActive: Bool { ThinkingPolicy.active(store.provider, store.current) }
-    private var searchActive: Bool {
-        let mode = store.current?.options.searchMode ?? .off
-        return mode != .off && store.searchConsent && store.searchCredentialAvailable && (mode != .automatic || store.provider?.options.supportsTools == true)
-    }
     private var thinkingLabel: String {
         guard thinkingActive, let p = store.provider, let c = store.current else { return "深度思考" }
         return "思考 · " + (ThinkingPolicy.effort(p, c) ?? "默认")

@@ -10,7 +10,10 @@ struct SearchPanel: View {
     private var supportsAuto: Bool { store.provider?.options.supportsTools == true }
     private var modeStatus: (text: String, active: Bool) {
         let mode = store.current?.options.searchMode ?? .off
-        let ready = mode != .off && store.searchConsent && store.searchCredentialAvailable && (mode != .automatic || store.provider?.options.supportsTools == true)
+        let ready = store.searchReady
+        if mode != .off && store.current?.options.searchTool == false {
+            return ("查询已停用", false)
+        }
         switch mode {
         case .off: return ("已关闭", false)
         case .automatic: return (ready ? "自动搜索" : "待就绪", ready)
@@ -105,6 +108,10 @@ struct SearchPanel: View {
             Stepper("每次最多 \(store.settings.options.searchCount) 个结果", value: Binding(get: { store.settings.options.searchCount }, set: { store.updateGlobalOption(\.searchCount, $0) }), in: 1...10).disabled(store.isGenerating)
             Toggle("允许读取来源网页", isOn: Binding(get: { store.current?.options.fetchTool ?? true }, set: { store.updateConversationOption(\.fetchTool, $0) })).disabled(store.isGenerating)
             if store.current?.options.searchTool == false {
+                if store.current?.options.searchMode != .off {
+                    Text("搜索查询已停用。请恢复查询或将搜索模式设为关闭后再发送。")
+                        .font(.footnote).foregroundColor(.orange)
+                }
                 Button { store.updateConversationOption(\.searchTool, true) } label: {
                     GeminiTonalLabel(title: "恢复搜索查询能力", symbol: "arrow.uturn.backward")
                 }.buttonStyle(PlainButtonStyle()).disabled(store.isGenerating)

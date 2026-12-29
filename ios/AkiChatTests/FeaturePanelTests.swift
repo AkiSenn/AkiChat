@@ -205,26 +205,34 @@ final class FeaturePanelTests: XCTestCase {
         try KeychainStore.write("hub-chat-key", reference: p.apiKeyReference)
         try KeychainStore.write("official-search-key", reference: source.apiKeyReference)
         defer { try? KeychainStore.delete(p.apiKeyReference); try? KeychainStore.delete(source.apiKeyReference) }
-        for consent in [true, false] {
+        for (consent, queryEnabled) in [(true, true), (false, true), (true, false)] {
+            let shouldSearch = consent && queryEnabled
             let db = RecordingDatabase(), search = PanelMockSearch()
             var settings = AppSettings(); settings.options.searchConsent = consent; settings.options.searchProviderID = source.id
             var c = Conversation(providerID: p.id); c.options.searchMode = .always
+            c.options.searchTool = queryEnabled
             try db.save([p, source], key: "providers.v1"); try db.save([c], key: "conversations.v1"); try db.save(settings, key: "settings.v1")
             try db.save([ModelCatalog(id: p.id, models: [ModelRecord(id: "plain", name: "Plain")])], key: "catalogs.v2")
             let done = expectation(description: "store result")
             var factoryCalls = 0
             let store = AppStore(database: db, senderFactory: {
                 ScriptedSender { request, completion in
-                    XCTAssertTrue(consent); XCTAssertEqual(request.url?.host, "hub.invalid")
+                    XCTAssertTrue(shouldSearch); XCTAssertEqual(request.url?.host, "hub.invalid")
                     XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer hub-chat-key")
                     var reply = ChatSnapshot(); reply.content = "done"; DispatchQueue.main.async { completion(.success(reply)) }
                 }
             }, searchFactory: { key in factoryCalls += 1; XCTAssertEqual(key, "official-search-key"); return search })
+            XCTAssertEqual(store.searchReady, shouldSearch)
             let sink = store.$isGenerating.dropFirst().sink { if !$0 { done.fulfill() } }
             store.setDraft("question"); store.send(); wait(for: [done], timeout: 3); sink.cancel()
-            XCTAssertEqual(factoryCalls, consent ? 1 : 0); XCTAssertEqual(search.queries.count, consent ? 1 : 0)
+            XCTAssertEqual(factoryCalls, shouldSearch ? 1 : 0); XCTAssertEqual(search.queries.count, shouldSearch ? 1 : 0)
             XCTAssertEqual(store.messages.first?.content, "question")
             if !consent { XCTAssertTrue(store.generationStatus.contains("同意")) }
+            if !queryEnabled {
+                XCTAssertTrue(store.generationStatus.contains("搜索查询"))
+                store.updateConversationOption(\.searchTool, true)
+                XCTAssertTrue(store.searchReady)
+            }
         }
     }
 }

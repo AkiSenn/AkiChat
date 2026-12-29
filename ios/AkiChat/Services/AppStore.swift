@@ -185,6 +185,12 @@ final class AppStore: ObservableObject {
             if value != .off { $0.options.prefixEnabled = false }
         }; persist()
     }
+    var searchReady: Bool {
+        guard let options = current?.options, options.searchMode != .off,
+              options.searchTool, searchConsent, searchCredentialAvailable,
+              let provider = provider else { return false }
+        return options.searchMode != .automatic || provider.options.supportsTools
+    }
     var searchConsent: Bool { settings.options.searchConsent ?? settings.options.externalConsent }
     var searchProviders: [Provider] {
         providers.filter {
