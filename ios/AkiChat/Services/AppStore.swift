@@ -858,10 +858,25 @@ final class AppStore: ObservableObject {
         let snapshots = incoming.compactMap { $0.character?.snapshot }
         guard hasRoleSnapshotCapacity(snapshots) else { throw CharacterImportError.limit("角色会话快照合计最多64 MiB") }
         guard let p = providers.first else { return }
+        var modelIDs: [UUID: Set<String>] = [:]
+        var fallbackCount = 0
         for var c in incoming {
             // Import as copies, preserving local records and binding unknown providers locally.
             c.id = UUID()
-            if !providers.contains(where: { $0.id == c.providerID }) {
+            if let local = providers.first(where: { $0.id == c.providerID }) {
+                // resolveProvider also accepts the configured default outside the catalog.
+                if let pin = c.options.modelID, pin != local.modelID, !local.modelID.isEmpty {
+                    if modelIDs[local.id] == nil {
+                        modelIDs[local.id] = Set(models(for: local.id).map(\.id))
+                    }
+                    if modelIDs[local.id]?.contains(pin) == false {
+                        c.options.modelID = nil
+                        c.options.context.calibration = nil
+                        c.options.hubReasoningEffort = "default"
+                        fallbackCount += 1
+                    }
+                }
+            } else {
                 c.providerID = p.id
                 c.options.modelID = nil
                 c.options.context.calibration = nil
@@ -875,7 +890,8 @@ final class AppStore: ObservableObject {
             dirtyConversationIDs.insert(c.id)
         }
         persist(immediate: true)
-        notice = "已导入 \(incoming.count) 个会话。密钥和服务商不会从聊天文件导入。"
+        let fallback = fallbackCount == 0 ? "" : "其中 \(fallbackCount) 个会话的原模型在本地不可用，已改用对应服务商的默认模型。"
+        notice = "已导入 \(incoming.count) 个会话。" + fallback + "密钥和服务商不会从聊天文件导入。"
     }
     private func persist(immediate: Bool = false) {
         saveWork?.cancel()

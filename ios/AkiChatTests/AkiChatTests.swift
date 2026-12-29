@@ -157,6 +157,61 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("apiKeyReference"))
         XCTAssertThrowsError(try ExportService.decode(Data("{\"version\":99,\"conversations\":[]}".utf8)))
     }
+    func testRestoreBackupAfterDeletingPinnedModel() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let provider = Provider.deepSeek
+        let base = ModelRecord(id: provider.modelID, name: "Default")
+        var removed = ModelRecord(id: "removed-model", name: "Removed")
+        removed.manual = true
+        let kept = ModelRecord(id: "kept-model", name: "Kept")
+        try db.save([provider], key: "providers.v1")
+        try db.save([ModelCatalog(id: provider.id, models: [base, removed, kept])], key: "catalogs.v2")
+        var first = Conversation(title: "Removed", providerID: provider.id,
+                                 messages: [Message(role: .user, content: "hello")])
+        first.options.modelID = removed.id
+        first.options.context.calibration = 1.7
+        first.options.hubReasoningEffort = "low"
+        var second = Conversation(title: "Kept", providerID: provider.id)
+        second.options = first.options
+        second.options.modelID = kept.id
+        try db.save([first, second], key: "conversations.v1")
+        let store = AppStore(database: db)
+        store.selectConversation(first.id)
+        store.setDraft("unsent")
+        let backup = store.exportConversations()
+        store.deleteModel(removed.id, providerID: provider.id)
+        let done = expectation(description: "reimport after catalog change")
+        ShareFile.prepare(.backup(backup)) { result in
+            do {
+                let url = try result.get().url
+                store.importArchive(from: url) { error in
+                    defer { try? FileManager.default.removeItem(at: url); done.fulfill() }
+                    XCTAssertNil(error)
+                    XCTAssertEqual(store.conversations.count, 4)
+                    XCTAssertEqual(store.selectedID, first.id)
+                    XCTAssertTrue(store.notice?.contains("1 个会话的原模型") == true)
+                    let copies = store.conversations.filter { $0.id != first.id && $0.id != second.id }
+                    guard let copy = copies.first(where: { $0.title == first.title }),
+                          let other = copies.first(where: { $0.title == second.title }) else {
+                        return XCTFail("Missing imported copies")
+                    }
+                    XCTAssertEqual(other.options.modelID, kept.id)
+                    XCTAssertEqual(other.options.context.calibration, 1.7)
+                    XCTAssertEqual(other.options.hubReasoningEffort, "low")
+                    XCTAssertNil(copy.options.modelID)
+                    XCTAssertNil(copy.options.context.calibration)
+                    XCTAssertEqual(copy.options.hubReasoningEffort, "default")
+                    XCTAssertEqual(copy.messages, first.messages)
+                    store.selectConversation(copy.id)
+                    XCTAssertEqual(store.draft, "unsent")
+                    XCTAssertEqual(store.provider?.id, provider.id)
+                    XCTAssertEqual(store.provider?.modelID, provider.modelID)
+                }
+            } catch { XCTFail(error.localizedDescription); done.fulfill() }
+        }
+        wait(for: [done], timeout: 10)
+    }
+
     func testChatShareFilesAndRestoreAsCopy() throws {
         let db = try LocalDatabase(inMemory: true)
         let code = "```swift\n" + String(repeating: "print(\"秋天🍂\")\n", count: 2000) + "```"
