@@ -5,6 +5,8 @@ struct ChatView: View {
     @EnvironmentObject var store: AppStore
     @State private var sheet: ChatSheet?
     @State private var editedText = ""
+    @State private var confirmEdit = false
+    @State private var editError: String?
     @State private var pendingRetry: UUID?
     @State private var showDrawer = false
     @GestureState private var drawerDrag: CGFloat = 0
@@ -151,16 +153,40 @@ struct ChatView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sheet = destination
     }
+    private func submitEdit(_ message: Message, confirmedRemoval: Bool = false) {
+        editError = nil
+        if store.editAndResend(message.id, text: editedText, confirmedRemoval: confirmedRemoval,
+                               onValidationError: { editError = $0 }) {
+            sheet = nil
+        } else if editError == nil {
+            editError = "无法重新发送，请检查当前会话。"
+        }
+    }
     private func editSheet(_ message: Message) -> some View {
         NavigationView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("发送后将替换该消息及其后续回答。图片会保留。").font(.footnote).foregroundColor(.secondary)
+                Text("发送后将替换这条消息，删除其后的所有消息。图片会保留。").font(.footnote).foregroundColor(.secondary)
                 TextEditor(text: $editedText).roundedInputStyle()
+                if let error = editError {
+                    Text(error).font(.footnote).foregroundColor(.red)
+                }
                 Button {
-                    store.editAndResend(message.id, text: editedText); sheet = nil
+                    if store.retryWouldRemoveLaterTurns(message.id) {
+                        confirmEdit = true
+                    } else {
+                        submitEdit(message)
+                    }
                 } label: {
                     GeminiPrimaryLabel(title: "编辑并重新发送", symbol: "arrow.up")
                 }.buttonStyle(PlainButtonStyle())
+                    .accessibilityIdentifier("submit-message-edit")
+                    .alert(isPresented: $confirmEdit) {
+                        Alert(title: Text("替换这条消息并删除后续对话？"),
+                              message: Text("之后的所有提问和回答都将删除，即使请求失败也无法恢复。要保留原对话，请取消并从此处分叉。"),
+                              primaryButton: .destructive(Text("删除并重新发送")) {
+                                  submitEdit(message, confirmedRemoval: true)
+                              }, secondaryButton: .cancel(Text("取消")))
+                    }
                     .disabled(editedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.images.isEmpty)
             }.padding().background(Theme.background.edgesIgnoringSafeArea(.all))
                 .navigationTitle("编辑消息").navigationBarTitleDisplayMode(.inline)
@@ -206,7 +232,7 @@ struct ChatView: View {
                              if store.retryWouldRemoveLaterTurns(id) { pendingRetry = id }
                              else { store.regenerate(from: id) }
                          },
-                         onEdit: { editedText = $0.content; sheet = .edit($0) },
+                         onEdit: { editError = nil; confirmEdit = false; editedText = $0.content; sheet = .edit($0) },
                          onFork: { store.forkConversation($0, through: $1) },
                          welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) },
                          greetingID: store.current?.character?.greetingMessageID,

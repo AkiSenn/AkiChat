@@ -272,6 +272,23 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(retries.element(boundBy: 1).waitForExistence(timeout: 5))
     }
 
+    func testCancelEditOfOlderQuestionKeepsEditorAndLaterTurns() {
+        let app = launch(4)
+        let edits = app.buttons.matching(NSPredicate(format: "label == %@", "编辑并重新发送"))
+        XCTAssertTrue(edits.element(boundBy: 1).waitForExistence(timeout: 5))
+        edits.element(boundBy: 0).tap()
+        let submit = app.buttons["submit-message-edit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        submit.tap()
+        let warning = app.alerts["替换这条消息并删除后续对话？"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.buttons["删除并重新发送"].exists)
+        warning.buttons["取消"].tap()
+        XCTAssertTrue(submit.isHittable)
+        app.navigationBars["编辑消息"].buttons["取消"].tap()
+        XCTAssertTrue(app.staticTexts["Retry fixture 2"].waitForExistence(timeout: 5))
+        XCTAssertEqual(edits.count, 2)
+    }
     func testCancelRetryOfOlderAnswerPreservesNextTurn() {
         let app = launch(4)
         let retries = app.buttons.matching(NSPredicate(format: "label == %@", "重试回答"))

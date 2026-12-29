@@ -208,6 +208,37 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(store.messages.last?.content, "continued")
         XCTAssertEqual(store.draft, "next question")
     }
+    func testEditOlderQuestionRequiresConfirmationAndKeepsDraft() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let original = history(1000)
+        try db.save([Conversation(providerID: p.id, messages: original)], key: "conversations.v1")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        store.setDraft("unsent")
+        let id = original[2].id
+        XCTAssertFalse(store.retryWouldRemoveLaterTurns(original[998].id))
+        var validationError: String?
+        XCTAssertFalse(store.editAndResend(id, text: "edited", confirmedRemoval: true,
+                                           onValidationError: { validationError = $0 }))
+        XCTAssertNotNil(validationError)
+        XCTAssertEqual(store.messages.count, 1000)
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        XCTAssertFalse(store.editAndResend(id, text: "edited"))
+        XCTAssertEqual(store.messages.map(\.id), original.map(\.id))
+        XCTAssertEqual(store.messages[2].content, original[2].content)
+        XCTAssertEqual(sender.requests, 0)
+        XCTAssertTrue(store.editAndResend(id, text: "edited", confirmedRemoval: true))
+        sender.finish?(.success(ChatSnapshot(content: "new reply")))
+        XCTAssertEqual(store.messages.last?.content, "new reply")
+        XCTAssertEqual(store.messages.count, 4)
+        XCTAssertEqual(store.messages[2].content, "edited")
+        XCTAssertEqual(store.draft, "unsent")
+        XCTAssertEqual(sender.requests, 1)
+        store.stop()
+    }
     func testRetryAfterDisconnectAndOlderTurnConfirmation() throws {
         let db = try LocalDatabase(inMemory: true)
         var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString

@@ -539,13 +539,20 @@ final class AppStore: ObservableObject {
         }
         composer.load(current); chat.requestLatest(); beginGeneration()
     }
-    func editAndResend(_ id: UUID, text: String) {
-        guard !isGenerating else { return }
+    @discardableResult
+    func editAndResend(_ id: UUID, text: String, confirmedRemoval: Bool = false,
+                       onValidationError: ((String) -> Void)? = nil) -> Bool {
+        guard confirmedRemoval || !retryWouldRemoveLaterTurns(id) else { return false }
+        guard !isGenerating else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let index = messages.firstIndex(where: { $0.id == id && $0.role == .user }) else { return }
-        guard !trimmed.isEmpty || !messages[index].images.isEmpty else { return }
+        guard let index = messages.firstIndex(where: { $0.id == id && $0.role == .user }) else { return false }
+        guard !trimmed.isEmpty || !messages[index].images.isEmpty else { return false }
         do { try validateReadyToSend(hasImages: !messages[index].images.isEmpty) }
-        catch { notice = error.localizedDescription; return }
+        catch {
+            if let report = onValidationError { report(error.localizedDescription) }
+            else { notice = error.localizedDescription }
+            return false
+        }
         mutate { c in
             let affected = Set(c.messages[index...].map(\.id))
             if c.activeSummary?.coveredMessageIDs.contains(where: { affected.contains($0) }) == true { c.activeSummaryID = nil }
@@ -554,6 +561,7 @@ final class AppStore: ObservableObject {
             c.updatedAt = Date()
         }
         chat.requestLatest(); beginGeneration()
+        return true
     }
     func retryWouldRemoveLaterTurns(_ id: UUID) -> Bool {
         let history = messages
