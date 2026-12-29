@@ -10,6 +10,44 @@ final class FeaturePanelTests: XCTestCase {
         let done = expectation(description: "storage barrier")
         store.flushPersistence { done.fulfill() }; wait(for: [done], timeout: 3)
     }
+    func testSwitchingModelsDoesNotReuseSharedReasoningLevel() throws {
+        let db = RecordingDatabase()
+        let first = Provider(name: "First", baseURL: "https://mock.invalid/v1", modelID: "one", displayName: "First")
+        let second = Provider(name: "Second", baseURL: "https://other.invalid/v1", modelID: "two", displayName: "Second")
+        let data = Data("""
+        {"data":[
+          {"id":"one","supports_reasoning":true,"reasoning_efforts":["low","high"]},
+          {"id":"two","supports_reasoning":true,"reasoning_efforts":["low","high"]}
+        ]}
+        """.utf8)
+        try db.save([first, second], key: "providers.v1")
+        try db.save([first, second].map {
+            ModelCatalog(id: $0.id, models: try ModelDiscovery.parse(data, provider: $0))
+        }, key: "catalogs.v2")
+        let store = AppStore(database: db)
+        func body() throws -> [String: Any] {
+            let provider = try XCTUnwrap(store.provider)
+            var conversation = try XCTUnwrap(store.current)
+            conversation.messages = [Message(role: .user, content: "hello")]
+            return try json(RequestBuilder.make(provider: provider, key: "mock", conversation: conversation,
+                                                settings: AppSettings(), stream: false))
+        }
+        store.selectModel(providerID: first.id, modelID: "one")
+        store.setThinking(true)
+        store.setReasoningLevel("low")
+        store.selectModel(providerID: first.id, modelID: "one")
+        XCTAssertEqual(try body()["reasoning_effort"] as? String, "low")
+        store.selectModel(providerID: first.id, modelID: "two")
+        XCTAssertEqual(store.current?.options.hubReasoningEffort, "default")
+        XCTAssertTrue(store.thinking)
+        XCTAssertEqual(try body()["model"] as? String, "two")
+        XCTAssertNil(try body()["reasoning_effort"])
+        store.setReasoningLevel("high")
+        XCTAssertEqual(try body()["reasoning_effort"] as? String, "high")
+        store.selectModel(providerID: second.id, modelID: "two")
+        XCTAssertEqual(store.provider?.id, second.id)
+        XCTAssertNil(try body()["reasoning_effort"])
+    }
     func testThinkingSelectionMatchesProviderWireProtocol() throws {
         var c = Conversation(providerID: Provider.deepSeek.id, messages: [Message(role: .user, content: "hello")])
         c.options.hubReasoningEffort = "max"

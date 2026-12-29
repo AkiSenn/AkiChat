@@ -332,6 +332,8 @@ final class AppStore: ObservableObject {
         mutate(messagesChanged: false) {
             if $0.providerID != providerID || ($0.options.modelID ?? base.modelID) != modelID {
                 $0.options.context.calibration = nil
+                // nil falls back to the legacy effort. Use the picker's explicit model default.
+                $0.options.hubReasoningEffort = "default"
             }
             $0.providerID = providerID; $0.options.modelID = modelID
             if !resolved.options.supportsTools {
