@@ -52,6 +52,9 @@ final class ContextTests: XCTestCase {
         XCTAssertTrue(messages.contains { $0["tool_call_id"] as? String == "call1" })
         let plain = try RequestBuilder.make(provider: .deepSeek, key: "mock", conversation: c, settings: AppSettings(), stream: false)
         XCTAssertFalse(String(decoding: plain.httpBody!, as: UTF8.self).contains("完整历史推理"))
+        let fork = try XCTUnwrap(c.fork(through: c.messages[1].id))
+        XCTAssertEqual(fork.messages.count, 2)
+        XCTAssertEqual(ContextManager.turns(fork.messages).flatMap { $0 }.map(\.role), [.user])
         c.messages.remove(at: 2)
         XCTAssertFalse(ContextManager.turns(c.messages).flatMap { $0 }.contains { $0.toolCalls != nil })
     }

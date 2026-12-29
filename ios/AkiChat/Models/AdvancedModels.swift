@@ -194,6 +194,40 @@ extension Conversation {
         get { advanced ?? ConversationOptions() }
         set { advanced = newValue }
     }
+    // Copy value types, sharing immutable attachment data. Message IDs are also
+    // SwiftUI row identities, so a fork must not inherit expansion or scroll state.
+    func fork(through target: UUID) -> Conversation? {
+        guard let end = messages.firstIndex(where: { $0.id == target }),
+              messages[end].role == .user || messages[end].role == .assistant else { return nil }
+        var copy = self
+        copy.id = UUID()
+        copy.title = "分叉 · " + String(title.prefix(95))
+        copy.updatedAt = Date()
+        copy.draft = ""
+        copy.draftImages = []
+        var ids = [UUID: UUID]()
+        copy.messages = Array(messages[...end])
+        for i in copy.messages.indices {
+            guard copy.messages[i].state != .generating else { return nil }
+            let newID = UUID()
+            ids[copy.messages[i].id] = newID
+            copy.messages[i].id = newID
+        }
+        if let greeting = character?.greetingMessageID {
+            copy.character?.greetingMessageID = ids[greeting]
+        }
+        // Never pass future turns back through a summary, even via rollback.
+        copy.summaries = summaries?.compactMap { version -> SummaryVersion? in
+            let covered = version.coveredMessageIDs.compactMap { ids[$0] }
+            guard !covered.isEmpty, covered.count == version.coveredMessageIDs.count else { return nil }
+            var retained = version
+            retained.coveredMessageIDs = covered
+            return retained
+        }
+        if copy.activeSummary == nil { copy.activeSummaryID = nil }
+        return copy
+    }
+
     var activeSummary: SummaryVersion? { summaries?.first { $0.id == activeSummaryID } }
 }
 extension AppSettings {

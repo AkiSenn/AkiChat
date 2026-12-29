@@ -107,6 +107,49 @@ final class PerformanceRegressionTests: XCTestCase {
         }, evaluatedWith: nil)
         wait(for: [saved], timeout: 3); withExtendedLifetime(sink) {}
     }
+    func testForkSavesOriginalDraftAndIndependentHistory() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let p = Provider.deepSeek
+        try db.save([p], key: "providers.v1")
+        var source = Conversation(providerID: p.id, messages: history(4))
+        source.options.modelID = p.modelID
+        let version = SummaryVersion(text: "prior", coveredMessageIDs: [source.messages[0].id, source.messages[1].id],
+                                     providerID: p.id, modelID: p.modelID)
+        source.summaries = [version]; source.activeSummaryID = version.id
+        try db.save([source], key: "conversations.v1")
+        let store = AppStore(database: db)
+        let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
+        store.setDraft("original draft")
+        store.addImage(image, to: source.id)
+        let target = source.messages[2].id
+        store.forkConversation(source.id, through: target)
+        let fork = try XCTUnwrap(store.current)
+        XCTAssertNotEqual(fork.id, source.id)
+        XCTAssertEqual(store.messages.map(\.content), source.messages.prefix(3).map(\.content))
+        XCTAssertTrue(Set(fork.messages.map(\.id)).isDisjoint(with: source.messages.map(\.id)))
+        XCTAssertEqual(fork.activeSummary?.coveredMessageIDs, fork.messages.prefix(2).map(\.id))
+        XCTAssertTrue(store.draft.isEmpty && store.draftImages.isEmpty)
+        XCTAssertEqual(store.provider?.modelID, p.modelID)
+        store.forkConversation(source.id, through: target)
+        XCTAssertEqual(store.conversations.count, 2)
+        store.setDraft("branch draft")
+        store.selectConversation(source.id)
+        XCTAssertEqual(store.draft, "original draft")
+        XCTAssertEqual(store.draftImages, [image])
+        XCTAssertEqual(store.messages, source.messages)
+        let done = expectation(description: "persist both conversations")
+        store.flushPersistence { done.fulfill() }
+        wait(for: [done], timeout: 3)
+        let restored = AppStore(database: db)
+        restored.selectConversation(fork.id)
+        XCTAssertEqual(restored.messages, fork.messages)
+        XCTAssertEqual(restored.draft, "branch draft")
+        restored.clearCurrent()
+        restored.selectConversation(source.id)
+        XCTAssertEqual(restored.messages, source.messages)
+        XCTAssertEqual(restored.draftImages, [image])
+    }
+
     func testHistorySearchPrefersNewestVisibleMatchAndPreservesOrdering() throws {
         let messages = [Message(role: .user, content: "older aurora"),
                         Message(role: .assistant, content: String(repeating: "🌌", count: 120) + "看 Aurora 夜空"),
@@ -143,6 +186,9 @@ final class PerformanceRegressionTests: XCTestCase {
         sender.update?(ChatSnapshot(content: "partial"))
         store.setDraft("next question")
         let hit = try XCTUnwrap(store.messages.first?.id)
+        store.forkConversation(active, through: hit)
+        XCTAssertEqual(store.selectedID, active)
+        XCTAssertTrue(store.isGenerating); XCTAssertFalse(sender.cancelled)
         store.selectConversation(active, scrollTo: hit)
         XCTAssertEqual(store.chat.scrollTarget, hit)
         let request = store.chat.scrollRequest

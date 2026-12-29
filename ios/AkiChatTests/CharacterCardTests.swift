@@ -170,6 +170,10 @@ final class CharacterCardTests: XCTestCase {
         XCTAssertEqual(store.messages.count, 1); XCTAssertTrue(store.messages[0].content.contains("旅行者"))
         XCTAssertTrue(store.messages[0].content.contains("森林")); XCTAssertFalse(store.isGenerating)
         let roleID = store.current!.id
+        let fork = try XCTUnwrap(store.current?.fork(through: store.messages[0].id))
+        XCTAssertEqual(fork.character?.greetingMessageID, fork.messages.first?.id)
+        XCTAssertNotEqual(fork.messages.first?.id, store.messages[0].id)
+        XCTAssertEqual(fork.character?.snapshot, store.current?.character?.snapshot)
         let flush = expectation(description: "persist")
         store.flushPersistence { flush.fulfill() }; wait(for: [flush], timeout: 3)
         let restarted = AppStore(database: db)

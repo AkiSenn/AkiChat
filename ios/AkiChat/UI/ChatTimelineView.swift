@@ -5,6 +5,7 @@ struct ChatTimelineView: View {
     let fontSize: Double
     var onRetry: (UUID) -> Void
     var onEdit: (Message) -> Void
+    var onFork: (UUID, UUID) -> Void
     let welcome: AnyView
     var character: CharacterIdentity? = nil
     var greetingID: UUID? = nil
@@ -32,7 +33,16 @@ struct ChatTimelineView: View {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         if presentation.rows.isEmpty { welcome }
                         ForEach(presentation.rows) { cell in
-                            LiveMessageRow(cell: cell, fontSize: fontSize, isGenerating: isGenerating, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected).id(cell.id)
+                            let sessionID = presentation.sessionID
+                            LiveMessageRow(cell: cell, fontSize: fontSize, isGenerating: isGenerating, onRetry: onRetry, onEdit: onEdit, character: character, greetingID: greetingID, thinkingExpected: thinkingExpected)
+                                .contextMenu {
+                                    if let session = sessionID {
+                                        Button { onFork(session, cell.id) } label: {
+                                            Label(isGenerating ? "停止生成后可分叉" : "从此处分叉", systemImage: "plus.square.on.square")
+                                        }.disabled(isGenerating)
+                                    }
+                                }
+                                .id(cell.id)
                         }
                         Color.clear.frame(height: 8).id("latest")
                     }.padding(.horizontal, 16).padding(.vertical, 16).background(ScrollMetricsReader(controller: follow))

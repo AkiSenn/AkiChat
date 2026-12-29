@@ -252,6 +252,26 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.buttons["model-selector"].label.contains("deepseek-v4-pro"))
         capture(app, name: "character-chat-local-opening-and-model")
     }
+    func testLongPressForkOpensPrefixAndOriginalStillHasLaterTurns() {
+        let app = launch(4)
+        let target = app.staticTexts["Retry fixture 2"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        target.press(forDuration: 1.0)
+        let fork = app.buttons["从此处分叉"]
+        XCTAssertTrue(fork.waitForExistence(timeout: 5))
+        fork.tap()
+        let retries = app.buttons.matching(NSPredicate(format: "label == %@", "重试回答"))
+        let changed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: retries.element(boundBy: 1))
+        wait(for: [changed], timeout: 5)
+        XCTAssertEqual(retries.count, 1)
+        XCTAssertTrue(target.exists)
+        app.buttons["会话抽屉"].tap()
+        let original = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "Fixture 4 messages", "分叉")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        original.tap()
+        XCTAssertTrue(retries.element(boundBy: 1).waitForExistence(timeout: 5))
+    }
+
     func testCancelRetryOfOlderAnswerPreservesNextTurn() {
         let app = launch(4)
         let retries = app.buttons.matching(NSPredicate(format: "label == %@", "重试回答"))

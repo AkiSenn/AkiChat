@@ -207,6 +207,7 @@ struct ChatView: View {
                              else { store.regenerate(from: id) }
                          },
                          onEdit: { editedText = $0.content; sheet = .edit($0) },
+                         onFork: { store.forkConversation($0, through: $1) },
                          welcome: AnyView(welcome), character: store.current?.character.map { CharacterIdentity($0.snapshot) },
                          greetingID: store.current?.character?.greetingMessageID,
                          thinkingExpected: ThinkingPolicy.active(store.provider, store.current),

@@ -62,6 +62,42 @@ final class ProtocolTests: XCTestCase {
         }
     }
 
+    func testForkRequestHistoryAcrossProtocols() throws {
+        for wire in ChatWire.allCases {
+            var p = Provider.newCompatible
+            p.baseURL = "https://mock.invalid"
+            p.modelID = "fork-model"
+            p.supportsVision = true
+            p.chooseProtocol(wire)
+            let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
+            let question = Message(role: .user, content: "before", images: [image])
+            let answer = Message(role: .assistant, content: "selected", reasoning: "private reasoning")
+            let later = Message(role: .user, content: "future turn")
+            var source = Conversation(providerID: p.id, messages: [question, answer, later])
+            source.options.modelID = p.modelID
+            let summary = SummaryVersion(text: "future summary", coveredMessageIDs: [answer.id, later.id],
+                                         providerID: p.id, modelID: p.modelID)
+            source.summaries = [summary]
+            source.activeSummaryID = summary.id
+            var fork = try XCTUnwrap(source.fork(through: answer.id))
+            XCTAssertNil(fork.activeSummaryID)
+            XCTAssertEqual(fork.summaries?.count, 0)
+            XCTAssertEqual(fork.messages.first?.images, [image])
+            XCTAssertEqual(fork.options, source.options)
+            fork.messages.append(Message(role: .user, content: "continue"))
+            let request = try RequestBuilder.make(provider: p, key: "mock", conversation: fork, settings: AppSettings(), stream: true)
+            let data = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let history = try XCTUnwrap(body[wire == .responses ? "input" : "messages"] as? [[String: Any]])
+            let roles = history.compactMap { $0["role"] as? String }.filter { $0 != "system" }
+            XCTAssertEqual(roles, ["user", "assistant", "user"])
+            XCTAssertEqual(history.first { $0["role"] as? String == "assistant" }?["content"] as? String, "selected")
+            let json = String(decoding: data, as: UTF8.self)
+            XCTAssertFalse(json.contains("future"))
+            XCTAssertFalse(json.contains("private reasoning"))
+        }
+    }
+
     func testDistinctRequestsAndImageBlocks() throws {
         XCTAssertEqual(ChatWire.allCases.count, 3)
         for wire in ChatWire.allCases {

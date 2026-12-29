@@ -296,6 +296,23 @@ final class AppStore: ObservableObject {
         c.character = CharacterBinding(characterID: card.id, snapshot: card, greetingMessageID: message?.id)
         conversations.insert(c, at: 0); dirtyConversationIDs.insert(c.id); selectedID = c.id; loadSelection(); renderRevision += 1; persist(immediate: true)
     }
+    func forkConversation(_ sourceID: UUID, through messageID: UUID) {
+        // Long-press menus can outlive the row or session that presented them.
+        guard !isGenerating, let source = current, source.id == sourceID,
+              let fork = source.fork(through: messageID) else { return }
+        if let card = fork.character?.snapshot, !hasRoleSnapshotCapacity([card]) {
+            notice = "角色快照容量已满，请先备份并清理旧角色会话。"
+            return
+        }
+        commitDraft()
+        conversations.insert(fork, at: 0)
+        dirtyConversationIDs.insert(fork.id)
+        selectedID = fork.id
+        loadSelection()
+        renderRevision += 1
+        persist(immediate: true)
+    }
+
     func selectConversation(_ id: UUID, scrollTo messageID: UUID? = nil) {
         guard conversations.contains(where: { $0.id == id }) else { return }
         if id != selectedID {
