@@ -40,6 +40,9 @@ final class AppStore: ObservableObject {
     private var compression: Cancellable?
     private var modelRequests: [UUID: JSONHTTPClient] = [:]
     private var modelOperations: [UUID: BlockOperation] = [:]
+    // A missing catalog entry alone is not evidence of deletion. Forget this
+    // evidence on restart, when the provider is removed, or on rediscovery.
+    private var deletedModelIDs: [UUID: Set<String>] = [:]
     private var catalogVersions: [UUID: Int] = [:]
     private let catalogWorker: CatalogWorker
     private let modelConfiguration: () -> URLSessionConfiguration
@@ -399,6 +402,7 @@ final class AppStore: ObservableObject {
     }
     func deleteModel(_ id: String, providerID: UUID) {
         guard var c = catalogs.first(where: { $0.id == providerID }), c.models.first(where: { $0.id == id })?.manual == true else { return }
+        deletedModelIDs[providerID, default: []].insert(id)
         c.models.removeAll { $0.id == id }
         if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == id {
             providers[pIndex].modelID = c.models.first?.id ?? ""
@@ -418,6 +422,7 @@ final class AppStore: ObservableObject {
         resolveProvider(); persist(immediate: true)
     }
     private func replaceCatalog(_ value: ModelCatalog) {
+        deletedModelIDs[value.id]?.subtract(value.models.map(\.id))
         catalogVersions[value.id, default: 0] += 1
         if let i = catalogs.firstIndex(where: { $0.id == value.id }) { catalogs[i] = value } else { catalogs.append(value) }
         resolveProvider(); persist(immediate: true)
@@ -805,6 +810,7 @@ final class AppStore: ObservableObject {
         guard let value = providers.first(where: { $0.id == id }), database != nil else { return }
         let next = providers.filter { $0.id != id }
         try KeychainStore.delete(value.apiKeyReference)
+        deletedModelIDs[id] = nil
         providers = next; catalogs.removeAll { $0.id == id }; modelIssues[id] = nil
         if settings.options.searchProviderID == id { settings.options.searchProviderID = nil }
         refreshSearchCredential()
@@ -861,21 +867,25 @@ final class AppStore: ObservableObject {
         guard hasRoleSnapshotCapacity(snapshots) else { throw CharacterImportError.limit("角色会话快照合计最多64 MiB") }
         guard let p = providers.first else { return }
         var modelIDs: [UUID: Set<String>] = [:]
-        var fallbackCount = 0
+        var fallbackCount = 0, pendingCount = 0
         for var c in incoming {
             // Import as copies, preserving local records and binding unknown providers locally.
             c.id = UUID()
             if let local = providers.first(where: { $0.id == c.providerID }) {
                 // resolveProvider also accepts the configured default outside the catalog.
-                if let pin = c.options.modelID, pin != local.modelID, !local.modelID.isEmpty {
+                if let pin = c.options.modelID, !pin.isEmpty, pin != local.modelID {
                     if modelIDs[local.id] == nil {
                         modelIDs[local.id] = Set(models(for: local.id).map(\.id))
                     }
                     if modelIDs[local.id]?.contains(pin) == false {
-                        c.options.modelID = nil
-                        c.options.context.calibration = nil
-                        c.options.hubReasoningEffort = "default"
-                        fallbackCount += 1
+                        if !local.modelID.isEmpty, deletedModelIDs[local.id]?.contains(pin) == true {
+                            c.options.modelID = nil
+                            c.options.context.calibration = nil
+                            c.options.hubReasoningEffort = "default"
+                            fallbackCount += 1
+                        } else {
+                            pendingCount += 1
+                        }
                     }
                 }
             } else {
@@ -892,8 +902,9 @@ final class AppStore: ObservableObject {
             dirtyConversationIDs.insert(c.id)
         }
         persist(immediate: true)
-        let fallback = fallbackCount == 0 ? "" : "其中 \(fallbackCount) 个会话的原模型在本地不可用，已改用对应服务商的默认模型。"
-        notice = "已导入 \(incoming.count) 个会话。" + fallback + "密钥和服务商不会从聊天文件导入。"
+        let fallback = fallbackCount == 0 ? "" : "其中 \(fallbackCount) 个会话的原模型已在本机删除，已改用对应服务商的默认模型。"
+        let pending = pendingCount == 0 ? "" : "\(pendingCount) 个会话已保留原模型绑定。请打开会话，点顶部模型名刷新列表，确认原模型或另选模型。"
+        notice = "已导入 \(incoming.count) 个会话。" + fallback + pending + "密钥和服务商不会从聊天文件导入。"
     }
     private func persist(immediate: Bool = false) {
         saveWork?.cancel()

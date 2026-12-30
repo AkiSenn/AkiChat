@@ -157,6 +157,45 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("apiKeyReference"))
         XCTAssertThrowsError(try ExportService.decode(Data("{\"version\":99,\"conversations\":[]}".utf8)))
     }
+    func testRestoreKeepsUnresolvedPinUntilDiscoveryOrExplicitChoice() throws {
+        let provider = Provider.deepSeek
+        let base = ModelRecord(id: provider.modelID, name: "Default")
+        let missing = ModelRecord(id: "not-yet-listed", name: "Original")
+        var original = Conversation(title: "Pending", providerID: provider.id)
+        original.options.modelID = missing.id
+        original.options.context.calibration = 1.7
+        original.options.hubReasoningEffort = "low"
+        let backup = try ExportService.json([original])
+        for partial in [false, true] {
+            let db = try LocalDatabase(inMemory: true)
+            try db.save([provider], key: "providers.v1")
+            if partial {
+                let catalog = ModelCatalog(id: provider.id, models: [base], syncedAt: Date())
+                try db.save([catalog], key: "catalogs.v2")
+            }
+            let store = AppStore(database: db)
+            try store.importArchive(backup)
+            XCTAssertTrue(store.notice?.contains("已保留原模型绑定") == true)
+            let copy = try XCTUnwrap(store.conversations.last)
+            store.selectConversation(copy.id)
+            XCTAssertNil(store.provider)
+            XCTAssertEqual(store.selectedModelLabel, missing.id)
+            XCTAssertEqual(copy.options.context.calibration, 1.7)
+            XCTAssertEqual(copy.options.hubReasoningEffort, "low")
+            if partial {
+                store.selectModel(providerID: provider.id, modelID: base.id)
+                XCTAssertEqual(store.provider?.modelID, base.id)
+                XCTAssertNil(store.current?.options.context.calibration)
+                XCTAssertEqual(store.current?.options.hubReasoningEffort, "default")
+            } else {
+                XCTAssertTrue(store.saveModel(missing, providerID: provider.id))
+                XCTAssertEqual(store.provider?.modelID, missing.id)
+                XCTAssertEqual(store.current?.options.context.calibration, 1.7)
+                XCTAssertEqual(store.current?.options.hubReasoningEffort, "low")
+            }
+        }
+    }
+
     func testRestoreBackupAfterDeletingPinnedModel() throws {
         let db = try LocalDatabase(inMemory: true)
         let provider = Provider.deepSeek

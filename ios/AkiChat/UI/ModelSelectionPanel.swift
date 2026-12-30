@@ -19,6 +19,11 @@ struct ModelSelectionPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     NoticeBanner()
+                    if store.provider == nil, let pin = store.current?.options.modelID, !pin.isEmpty {
+                        Text("列表中暂未找到固定模型「\(pin)」。请刷新对应服务商的列表，或选择其他模型。")
+                            .font(.footnote).foregroundColor(.secondary)
+                            .accessibilityIdentifier("model-pin-unresolved")
+                    }
                     GeminiSearchBar(placeholder: "搜索模型或服务商", text: $query, identifier: "model-search")
                     HStack(spacing: 10) {
                         Button { favoritesOnly.toggle() } label: {
