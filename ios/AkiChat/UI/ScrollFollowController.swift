@@ -7,8 +7,13 @@ final class ScrollFollowController: NSObject, ObservableObject {
     private weak var scroll: UIScrollView?
     private var observations: [NSKeyValueObservation] = []
     private var pending: DispatchWorkItem?
-    static func nearBottom(offset: CGFloat, content: CGFloat, viewport: CGFloat, bottomInset: CGFloat) -> Bool {
-        content + bottomInset - viewport - offset <= 48
+    private var dragStartBottom: CGFloat?
+    static func nearBottom(offset: CGFloat, content: CGFloat, viewport: CGFloat, bottomInset: CGFloat,
+                           dragStartBottom: CGFloat? = nil) -> Bool {
+        // Allow a wide landing zone on the way back, but respect a short pull into history.
+        let visibleBottom = offset + viewport - bottomInset
+        let pulledAway = (dragStartBottom ?? visibleBottom) - visibleBottom > 8
+        return content - visibleBottom <= (pulledAway ? 8 : 48)
     }
     func attach(_ view: UIScrollView) {
         guard scroll !== view else { return }; detach(); scroll = view
@@ -24,29 +29,36 @@ final class ScrollFollowController: NSObject, ObservableObject {
     func detach() {
         pending?.cancel(); pending = nil
         scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panChanged(_:)))
-        observations = []; scroll = nil
+        observations = []; scroll = nil; dragStartBottom = nil
     }
-    func resume() { if !following { following = true }; schedule() }
+    func resume() {
+        dragStartBottom = nil
+        if !following { following = true }
+        schedule()
+    }
     func pause() { if following { following = false }; pending?.cancel(); pending = nil }
     private func userScrolled(_ view: UIScrollView) {
-        let bottom = Self.nearBottom(offset: view.contentOffset.y, content: view.contentSize.height, viewport: view.bounds.height, bottomInset: view.adjustedContentInset.bottom)
-        if following != bottom { following = bottom }
+        let bottom = Self.nearBottom(offset: view.contentOffset.y, content: view.contentSize.height,
+                                     viewport: view.bounds.height, bottomInset: view.adjustedContentInset.bottom,
+                                     dragStartBottom: dragStartBottom)
+        if !bottom { pause() }
+        else if !following { following = true }
     }
     @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
+        handlePan(gesture.state)
+    }
+    func handlePan(_ state: UIGestureRecognizer.State) {
         guard let view = scroll else { return }
         let scrollable = view.contentSize.height + view.adjustedContentInset.top + view.adjustedContentInset.bottom > view.bounds.height + 8
-        if gesture.state == .began {
+        if state == .began {
+            // Interactive keyboard dismissal can change both the offset and the viewport.
+            dragStartBottom = view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom
             if scrollable { pause() }
-            return
-        }
-        if gesture.state == .ended || gesture.state == .cancelled {
-            let atBottom = Self.nearBottom(offset: view.contentOffset.y, content: view.contentSize.height, viewport: view.bounds.height, bottomInset: view.adjustedContentInset.bottom)
-            if !scrollable || atBottom {
-                resume()
-            } else if gesture.velocity(in: view).y <= 40 {
-                // Positive y-velocity means finger swiped down to read older history upward; do not snap back.
-                userScrolled(view); schedule()
-            }
+        } else if state == .ended || state == .cancelled {
+            if !scrollable { resume(); return }
+            // Keep the same origin for offset callbacks during deceleration.
+            userScrolled(view)
+            schedule()
         }
     }
     func schedule() {

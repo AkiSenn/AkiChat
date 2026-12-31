@@ -532,6 +532,44 @@ final class PerformanceRegressionTests: XCTestCase {
         wait(for: [done], timeout: 3); XCTAssertEqual(document.blocks.first?.text, text)
         withExtendedLifetime(sink) {}
     }
+    func testShortPullIntoHistoryStaysPausedUntilUserScrollsBack() {
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 414, height: 600))
+        scroll.contentSize = CGSize(width: 414, height: 2300)
+        scroll.contentOffset.y = 1700
+        let follow = ScrollFollowController()
+        follow.attach(scroll)
+        defer { follow.detach() }
+        follow.handlePan(.began)
+        scroll.contentOffset.y = 1668
+        follow.handlePan(.ended)
+        XCTAssertFalse(follow.following)
+        scroll.contentSize.height += 24
+        let settled = expectation(description: "stream growth after a short drag")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { settled.fulfill() }
+        wait(for: [settled], timeout: 1)
+        XCTAssertEqual(scroll.contentOffset.y, 1668, accuracy: 1)
+
+        // Same distance from the bottom, this time approaching it.
+        follow.handlePan(.began)
+        scroll.contentOffset.y = 1692
+        follow.handlePan(.ended)
+        XCTAssertTrue(follow.following)
+        let returned = expectation(description: "resume at the latest row")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { returned.fulfill() }
+        wait(for: [returned], timeout: 1)
+        XCTAssertEqual(scroll.contentOffset.y, 1724, accuracy: 1)
+    }
+
+    func testScrollFollowUsesVisibleBottomAcrossKeyboardResize() {
+        // The viewport gained 250 points as the keyboard closed. The last visible point stayed at 2300.
+        XCTAssertTrue(ScrollFollowController.nearBottom(offset: 1460, content: 2324, viewport: 850,
+                                                        bottomInset: 10, dragStartBottom: 2300))
+        XCTAssertFalse(ScrollFollowController.nearBottom(offset: 1440, content: 2324, viewport: 850,
+                                                         bottomInset: 10, dragStartBottom: 2300))
+        XCTAssertTrue(ScrollFollowController.nearBottom(offset: 1694, content: 2300, viewport: 600,
+                                                        bottomInset: 0, dragStartBottom: 2300))
+    }
+
     func testScrollFollowingPausesDuringHistoryReading() {
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 414, height: 600))
         scroll.contentSize = CGSize(width: 414, height: 2000)
