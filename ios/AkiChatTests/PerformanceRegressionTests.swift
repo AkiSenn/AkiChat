@@ -208,6 +208,39 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(active.messages, [old])
     }
 
+    func testFirstSendPreservesRenamedDraftFoundThroughHistorySearch() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek
+        p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        let owner = try XCTUnwrap(store.selectedID)
+        store.rename(owner, title: "  极光计划  ")
+        store.setDraft("周五出发")
+        store.newConversation()
+        let other = try XCTUnwrap(store.selectedID)
+        store.setDraft("其他草稿")
+        let result = try XCTUnwrap(ConversationSearchResult.results(store.conversations, query: "极光").first)
+        XCTAssertEqual(result.id, owner)
+        XCTAssertNil(result.messageID)
+        store.selectConversation(result.id, scrollTo: result.messageID)
+        XCTAssertEqual(store.draft, "周五出发")
+        store.send()
+        XCTAssertEqual(store.messages.first?.content, "周五出发")
+        sender.update?(ChatSnapshot(content: "收到"))
+        store.stop()
+        XCTAssertEqual(store.current?.title, "极光计划")
+        XCTAssertEqual(ConversationSearchResult.results(store.conversations, query: "极光").map { $0.id }, [owner])
+
+        store.selectConversation(other)
+        XCTAssertEqual(store.draft, "其他草稿")
+        store.send()
+        XCTAssertEqual(store.current?.title, "其他草稿")
+        store.stop()
+    }
     func testHistorySearchPrefersNewestVisibleMatchAndPreservesOrdering() throws {
         let messages = [Message(role: .user, content: "older aurora"),
                         Message(role: .assistant, content: String(repeating: "🌌", count: 120) + "看 Aurora 夜空"),

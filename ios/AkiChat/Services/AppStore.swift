@@ -566,7 +566,10 @@ final class AppStore: ObservableObject {
         catch { notice = error.localizedDescription; return }
         let user = Message(role: .user, content: text, images: draftImages)
         mutate {
-            if $0.messages.isEmpty { $0.title = String((text.isEmpty ? "图片对话" : text).prefix(30)) }
+            // Empty histories can already have a name from rename, import or a character card.
+            if $0.messages.isEmpty, $0.character == nil, $0.title == Conversation.defaultTitle || $0.title.isEmpty {
+                $0.title = String((text.isEmpty ? "图片对话" : text).prefix(30))
+            }
             $0.messages.append(user); $0.draft = ""; $0.draftImages = []; $0.updatedAt = Date()
         }
         composer.load(current); chat.requestLatest(); beginGeneration()

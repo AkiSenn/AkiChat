@@ -56,8 +56,9 @@ struct Message: Codable, Identifiable, Equatable {
     var sources: [SearchSource]?
 }
 struct Conversation: Codable, Identifiable, Equatable {
+    static let defaultTitle = "新对话"
     var id = UUID()
-    var title = "新对话"
+    var title = Conversation.defaultTitle
     var providerID: UUID
     var updatedAt = Date()
     var messages: [Message] = []
