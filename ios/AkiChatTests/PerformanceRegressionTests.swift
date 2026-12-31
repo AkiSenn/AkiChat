@@ -439,12 +439,20 @@ final class PerformanceRegressionTests: XCTestCase {
         let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
         store.setDraft("next draft")
         store.addImage(image, to: owner)
-        for outcome in ["stop", "failure", "switch"] {
+        let cases = [("stop", ""), ("failure", ""), ("switch", ""), ("length", ""),
+                     ("stop", "\n"), ("failure", " \t"), ("switch", "\r\n"), ("blank", "　 ")]
+        for (outcome, content) in cases {
+            store.notice = nil
             store.regenerate(from: id)
-            sender.update?(ChatSnapshot(reasoning: "preview"))
+            sender.update?(ChatSnapshot(content: content, reasoning: "preview"))
             XCTAssertEqual(store.chat.rows.last?.message.reasoning, "preview")
             XCTAssertEqual(store.exportConversations().first { $0.id == owner }?.messages, original)
             switch outcome {
+            case "length", "blank":
+                let reason = outcome == "length" ? "length" : "stop"
+                sender.finish?(.success(ChatSnapshot(content: content, reasoning: "preview", finishReason: reason)))
+                XCTAssertTrue(store.notice?.contains("已保留上次回答") == true)
+                if outcome == "length" { XCTAssertTrue(store.notice?.contains("输出长度") == true) }
             case "failure":
                 sender.finish?(.failure(URLError(.networkConnectionLost)))
             case "switch":
@@ -465,11 +473,19 @@ final class PerformanceRegressionTests: XCTestCase {
             XCTAssertEqual(store.draft, "next draft")
             XCTAssertEqual(store.draftImages, [image])
         }
+        let saved = expectation(description: "preserve previous answer across retries")
+        store.flushPersistence { saved.fulfill() }
+        wait(for: [saved], timeout: 3)
+        let persisted = try XCTUnwrap(try db.loadConversations()?.first { $0.id == owner })
+        XCTAssertEqual(persisted.messages.last?.content, "saved answer")
+        XCTAssertEqual(persisted.draft, "next draft")
+        XCTAssertEqual(persisted.draftImages, [image])
+
         store.regenerate(from: id)
-        sender.update?(ChatSnapshot(reasoning: "preview"))
-        sender.update?(ChatSnapshot(content: "replacement", reasoning: "preview"))
+        sender.update?(ChatSnapshot(content: "\n", reasoning: "preview"))
+        sender.update?(ChatSnapshot(content: "\n  replacement", reasoning: "preview"))
         store.stop()
-        XCTAssertEqual(store.messages.last?.content, "replacement")
+        XCTAssertEqual(store.messages.last?.content, "\n  replacement")
         XCTAssertEqual(store.messages.last?.state, .stopped)
     }
 

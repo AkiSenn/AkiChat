@@ -635,8 +635,8 @@ final class AppStore: ObservableObject {
     private func awaitingReplacement(_ messages: [Message]) -> Bool {
         guard retryAnswerID != nil else { return false }
         guard let last = messages.last, last.role == .assistant else { return true }
-        // Reasoning alone is a live preview, not a replacement for the saved answer.
-        return last.content.isEmpty && last.toolCalls?.isEmpty != false
+        // Leading whitespace and reasoning can arrive before the first visible token.
+        return last.content.allSatisfy(\.isWhitespace) && last.toolCalls?.isEmpty != false
     }
     private func keepPreviousAnswer(after error: Error) {
         if (error as? URLError)?.code != .cancelled {
@@ -684,6 +684,12 @@ final class AppStore: ObservableObject {
             }, completion: { [weak self] result in
                 guard let self = self, self.generationID == token else { return }
                 if case .failure(let error) = result, self.retryAnswerID != nil {
+                    self.keepPreviousAnswer(after: error)
+                } else if case .success(let messages) = result, self.awaitingReplacement(messages) {
+                    // The transport accepts reasoning-only output at the token limit.
+                    let error: AppError = messages.last?.finishReason == "length"
+                        ? .validation("达到最大输出长度，尚未生成正文。可在设置中提高输出上限。")
+                        : .empty
                     self.keepPreviousAnswer(after: error)
                 } else if let latest = self.run?.conversation.messages {
                     self.retryAnswerID = nil
