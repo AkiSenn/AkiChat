@@ -38,6 +38,48 @@ final class InteractionTests: XCTestCase {
         suggestion.tap()
         XCTAssertEqual(input.value as? String, "帮我梳理一个复杂问题的思路\n\ndraft remains")
     }
+    func testFavoriteSearchKeepsOtherFavoritesWhenNothingMatches() {
+        let app = launch(0)
+        app.buttons["model-selector"].tap()
+        let search = app.textFields["model-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("deepseek-flash")
+        XCTAssertTrue(app.buttons["choose-model-deepseek-flash"].waitForExistence(timeout: 5))
+        app.buttons["收藏模型"].tap()
+        XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 5))
+        app.buttons["清空搜索"].tap()
+        search.tap()
+        search.typeText("deepseek-v4-pro")
+        let pro = app.buttons["choose-model-deepseek-v4-pro"]
+        XCTAssertTrue(pro.waitForExistence(timeout: 5))
+        let favorites = app.buttons["model-favorites-only"]
+        favorites.tap()
+        let miss = app.staticTexts["收藏中没有匹配的模型。可清空搜索或关闭“只看收藏”。"]
+        XCTAssertTrue(miss.waitForExistence(timeout: 5))
+        XCTAssertFalse(pro.exists)
+        app.buttons["清空搜索"].tap()
+        XCTAssertTrue(app.buttons["choose-model-deepseek-flash"].waitForExistence(timeout: 5))
+        XCTAssertFalse(miss.exists)
+        favorites.tap()
+        XCTAssertTrue(pro.waitForExistence(timeout: 5))
+    }
+    func testLibrarySearchMissClearsWithoutRefreshing() {
+        let app = launch(0)
+        app.buttons["model-selector"].tap()
+        let library = app.buttons["DeepSeek 模型库"]
+        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        library.tap()
+        let search = app.textFields["model-library-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("absent-model")
+        let miss = app.staticTexts["没有匹配的模型。请清空搜索或更换关键词。"]
+        XCTAssertTrue(miss.waitForExistence(timeout: 5))
+        app.buttons["清空搜索"].tap()
+        XCTAssertTrue(app.buttons["setup-model-deepseek-flash"].waitForExistence(timeout: 5))
+        XCTAssertFalse(miss.exists)
+    }
     func testManualDuplicateKeepsEditorAndAllowsCorrection() {
         let app = launch(0)
         app.buttons["model-selector"].tap()

@@ -23,7 +23,7 @@ struct ModelsView: View {
                 }
                 if store.refreshingModels.contains(providerID) { ProgressView("正在获取模型…") }
                 if !selectionError.isEmpty { Text(selectionError).foregroundColor(.red) }
-                GeminiSearchBar(placeholder: "搜索模型名称或 ID", text: $query)
+                GeminiSearchBar(placeholder: "搜索模型名称或 ID", text: $query, identifier: "model-library-search")
                 HStack(spacing: 10) {
                     Button {
                         if store.refreshingModels.contains(providerID) { store.cancelModelRefresh(providerID) } else { store.refreshModels(providerID) }
@@ -40,7 +40,10 @@ struct ModelsView: View {
                 } else { Text("尚未同步；接口不可用时仍可使用本地模型。").font(.caption).foregroundColor(.secondary).padding(.horizontal, 4) }
                 if let issue = store.modelIssues[providerID] { Text(issue.message).font(.footnote).foregroundColor(issue.kind == .unsupported ? .secondary : .red).accessibilityIdentifier("model-discovery-issue") }
                 if sorted.isEmpty && !store.refreshingModels.contains(providerID) {
-                    Text("暂无模型。可以重新获取，或点击“手动添加”填写服务商提供的模型 ID；手动模型与自动获取的模型可以共存。").font(.footnote).foregroundColor(.secondary)
+                    Text(store.models(for: providerID).isEmpty
+                         ? "暂无模型。可以重新获取，或点击“手动添加”填写服务商提供的模型 ID；手动模型与自动获取的模型可以共存。"
+                         : "没有匹配的模型。请清空搜索或更换关键词。")
+                        .font(.footnote).foregroundColor(.secondary)
                 }
                 ForEach(sorted) { model in
                     Card {

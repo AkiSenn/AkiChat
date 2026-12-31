@@ -15,7 +15,8 @@ struct ModelSelectionPanel: View {
         }
     }
     var body: some View {
-        NavigationView {
+        let matches = matchingProviders
+        return NavigationView {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     NoticeBanner()
@@ -35,7 +36,7 @@ struct ModelSelectionPanel: View {
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(favoritesOnly ? Theme.selectedPill : Theme.card)
                             .clipShape(Capsule())
-                        }.buttonStyle(PlainButtonStyle())
+                        }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("model-favorites-only")
                         Spacer()
                         NavigationLink(destination: ProvidersView(onConfigured: dismiss).environmentObject(store)) {
                             HStack(spacing: 5) {
@@ -50,10 +51,15 @@ struct ModelSelectionPanel: View {
                         }.buttonStyle(PlainButtonStyle())
                     }
                     if store.isGenerating { Text("请先停止生成，再切换模型。").font(.caption).foregroundColor(.orange) }
-                    if matchingProviders.isEmpty && favoritesOnly {
-                        Text("还没有收藏的模型；关闭“只看收藏”后可点星标收藏常用模型。").font(.footnote).foregroundColor(.secondary).padding(.horizontal, 6)
+                    if matches.isEmpty {
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(favoritesOnly ? "收藏中没有匹配的模型。可清空搜索或关闭“只看收藏”。" : "没有匹配的模型或服务商。请更换关键词。")
+                                .font(.footnote).foregroundColor(.secondary).padding(.horizontal, 6)
+                        } else if favoritesOnly {
+                            Text("还没有收藏的模型。关闭“只看收藏”后可点星标收藏常用模型。").font(.footnote).foregroundColor(.secondary).padding(.horizontal, 6)
+                        }
                     }
-                    ForEach(matchingProviders) { provider in
+                    ForEach(matches) { provider in
                         ProviderModelSection(provider: provider, query: query, favoritesOnly: favoritesOnly, dismiss: dismiss)
                     }
                 }.padding(16)
