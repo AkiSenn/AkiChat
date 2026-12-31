@@ -29,6 +29,7 @@ final class AppStore: ObservableObject {
     }
     private enum RecordKey: String, CaseIterable {
         case conversations = "conversations.v1", providers = "providers.v1", settings = "settings.v1", catalogs = "catalogs.v2", characters = "characters.v1"
+        case selection = "selectedConversation.v1"
     }
     private var dirtyRecords = Set(RecordKey.allCases)
     private var dirtyConversationIDs: Set<UUID> = []
@@ -115,7 +116,14 @@ final class AppStore: ObservableObject {
             dirtyRecords.insert(.conversations)
             database = db
             if providers.isEmpty { providers = [.deepSeek] }
-            selectedID = conversations.sorted { $0.updatedAt > $1.updatedAt }.first?.id
+            // Selection is a local hint. A missing, stale or unreadable hint must
+            // never prevent loading the conversations themselves.
+            let savedID = try? db.load(RecordKey.selection.rawValue, as: UUID.self)
+            if let id = savedID, conversations.contains(where: { $0.id == id }) {
+                selectedID = id
+            } else {
+                selectedID = conversations.sorted { $0.updatedAt > $1.updatedAt }.first?.id
+            }
             if conversations.isEmpty { newConversation() }
         } catch {
             notice = "本地数据读取失败，已暂停持久化以保护原记录。请导出当前内容后重新启动。\n\(error.localizedDescription)"
@@ -169,6 +177,7 @@ final class AppStore: ObservableObject {
         return snapshot
     }
     private func loadSelection() {
+        dirtyRecords.insert(.selection)
         composer.load(current); chat.select(selectedID, messages: messages); resolveProvider()
     }
     func setThinking(_ value: Bool) {
@@ -932,6 +941,7 @@ final class AppStore: ObservableObject {
         let dirtyConvIDs = keys.contains(.conversations) ? dirtyConversationIDs : []
         let deletedConvIDs = keys.contains(.conversations) ? deletedConversationIDs : []
         if keys.contains(.conversations) { dirtyConversationIDs = []; deletedConversationIDs = [] }
+        let selectionSnapshot = selectedID
         let conversationSnapshot: [Conversation]? = keys.contains(.conversations) ? conversations : nil
         let providerSnapshot: [Provider]? = keys.contains(.providers) ? providers : nil
         let settingSnapshot: AppSettings? = keys.contains(.settings) ? settings : nil
@@ -947,6 +957,8 @@ final class AppStore: ObservableObject {
                     case .settings: try database.save(settingSnapshot!, key: key.rawValue)
                     case .catalogs: try database.save(catalogSnapshot!, key: key.rawValue)
                     case .characters: try database.save(characterSnapshot!, key: key.rawValue)
+                    case .selection:
+                        if let id = selectionSnapshot { try database.save(id, key: key.rawValue) }
                     }
                     remaining.remove(key)
                 }

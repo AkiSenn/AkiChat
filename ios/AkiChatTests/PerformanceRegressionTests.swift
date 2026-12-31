@@ -79,6 +79,47 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(store.draft, "latest first draft")
         XCTAssertEqual(store.exportConversations().first?.draft, "latest first draft")
     }
+    func testRestartRestoresLastSelectionWithoutReorderingHistory() throws {
+        let db = try LocalDatabase(inMemory: true)
+        let p = Provider.deepSeek
+        try db.save([p], key: "providers.v1")
+        var older = Conversation(title: "Older", providerID: p.id, messages: history(500))
+        older.updatedAt = Date(timeIntervalSince1970: 100)
+        older.options.modelID = p.modelID
+        var newer = Conversation(title: "Newer", providerID: p.id)
+        newer.updatedAt = Date(timeIntervalSince1970: 200)
+        newer.draft = "other draft"
+        try db.save([newer, older], key: "conversations.v1")
+        let store = AppStore(database: db)
+        XCTAssertEqual(store.selectedID, newer.id)
+        store.selectConversation(older.id)
+        store.setDraft("unfinished")
+        let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
+        store.addImage(image, to: older.id)
+        store.selectConversation(newer.id)
+        store.selectConversation(older.id)
+        let done = expectation(description: "serial writes drained")
+        store.flushPersistence { done.fulfill() }
+        wait(for: [done], timeout: 3)
+
+        let restored = AppStore(database: db)
+        XCTAssertEqual(restored.selectedID, older.id)
+        XCTAssertEqual(restored.draft, "unfinished")
+        XCTAssertEqual(restored.draftImages, [image])
+        XCTAssertEqual(restored.current?.options.modelID, p.modelID)
+        XCTAssertEqual(restored.current?.updatedAt, older.updatedAt)
+        XCTAssertEqual(restored.messages.count, 500)
+        restored.deleteConversation(older.id)
+        let deleted = expectation(description: "replacement selection saved")
+        restored.flushPersistence { deleted.fulfill() }
+        wait(for: [deleted], timeout: 3)
+        XCTAssertEqual(try db.load("selectedConversation.v1", as: UUID.self), newer.id)
+        try db.save(older.id, key: "selectedConversation.v1")
+        let recovered = AppStore(database: db)
+        XCTAssertEqual(recovered.selectedID, newer.id)
+        XCTAssertEqual(recovered.draft, "other draft")
+        XCTAssertTrue(recovered.draftImages.isEmpty)
+    }
     func testStreamCheckpointsAndCancellationPreserveLatestContent() throws {
         let db = try LocalDatabase(inMemory: true)
         var p = Provider.deepSeek; p.apiKeyReference = UUID().uuidString
