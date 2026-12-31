@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+extension Message {
+    var copyableText: String? {
+        let text = content.isEmpty ? reasoning : content
+        return text.allSatisfy(\.isWhitespace) ? nil : text
+    }
+}
+
 struct MessageRow: View, Equatable {
     let message: Message
     let fontSize: Double
@@ -167,15 +174,17 @@ struct MessageRow: View, Equatable {
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private var copyButton: some View {
-        Button {
-            UIPasteboard.general.string = message.content.isEmpty ? message.reasoning : message.content
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-        } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
-        }.accessibilityLabel("复制消息")
+    @ViewBuilder private var copyButton: some View {
+        if let text = message.copyableText {
+            Button {
+                UIPasteboard.general.string = text
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
+            }.accessibilityLabel("复制消息")
+        }
     }
 }
 

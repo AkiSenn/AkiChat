@@ -632,6 +632,16 @@ final class PerformanceRegressionTests: XCTestCase {
         loader.release(); XCTAssertNil(loader.image)
         withExtendedLifetime(sink) {}
     }
+    func testMessageCopySkipsEmptyRowsAndPreservesFormatting() {
+        let image = Attachment(jpeg: Data([1]), width: 1, height: 1)
+        XCTAssertNil(Message(role: .user, content: "", images: [image]).copyableText)
+        XCTAssertNil(Message(role: .assistant, content: "", state: .failed, error: "offline").copyableText)
+        XCTAssertNil(Message(role: .assistant, content: " \n\t", state: .stopped).copyableText)
+        XCTAssertEqual(Message(role: .assistant, content: "", reasoning: "思考").copyableText, "思考")
+        let code = "    print(1)\n"
+        XCTAssertEqual(Message(role: .assistant, content: code, reasoning: "思考").copyableText, code)
+    }
+
     func testCodeBlockDisplayMatchesLegacyCollapsedAndExpanded() {
         let values = [
             "",
