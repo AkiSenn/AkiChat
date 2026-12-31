@@ -191,6 +191,23 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(restored.draftImages, [image])
     }
 
+    func testHistorySearchUsesLiveRowsOnlyForTheirOwnSession() throws {
+        let old = Message(role: .assistant, content: "old checkpoint")
+        let active = Conversation(title: "Current", providerID: Provider.deepSeek.id, messages: [old])
+        let other = Conversation(title: "Other", providerID: active.providerID, messages: [old])
+        let live = ChatPresentation()
+        live.select(active.id, messages: [old])
+        let replacement = Message(role: .assistant, content: "new visible text", state: .generating)
+        live.receive([replacement])
+        let chats = [active, other]
+        let hits = ConversationSearchResult.results(chats, query: "visible", live: live)
+        XCTAssertEqual(hits.map(\.id), [active.id])
+        XCTAssertEqual(hits.first?.messageID, replacement.id)
+        XCTAssertEqual(ConversationSearchResult.results(chats, query: "checkpoint", live: live).map(\.id), [other.id])
+        XCTAssertEqual(ConversationSearchResult.results(chats, query: "", live: live).count, 2)
+        XCTAssertEqual(active.messages, [old])
+    }
+
     func testHistorySearchPrefersNewestVisibleMatchAndPreservesOrdering() throws {
         let messages = [Message(role: .user, content: "older aurora"),
                         Message(role: .assistant, content: String(repeating: "🌌", count: 120) + "看 Aurora 夜空"),
@@ -238,6 +255,14 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertTrue(store.isGenerating); XCTAssertFalse(sender.cancelled)
         sender.update?(ChatSnapshot(content: "continued"))
         XCTAssertEqual(store.chat.rows.last?.message.content, "continued")
+        let match = try XCTUnwrap(ConversationSearchResult.results(store.conversations, query: "continued", live: store.chat).first)
+        XCTAssertEqual(match.id, active)
+        XCTAssertEqual(match.messageID, store.chat.rows.last?.id)
+        store.selectConversation(match.id, scrollTo: match.messageID)
+        XCTAssertEqual(store.chat.scrollTarget, match.messageID)
+        XCTAssertEqual(store.draft, "next question")
+        XCTAssertTrue(store.isGenerating)
+        XCTAssertFalse(sender.cancelled)
         store.selectConversation(other)
         XCTAssertNil(store.chat.scrollTarget)
         XCTAssertTrue(sender.cancelled); XCTAssertFalse(store.isGenerating)

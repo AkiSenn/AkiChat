@@ -39,7 +39,7 @@ struct ConversationsView: View {
         }.disabled(preparing).accessibilityIdentifier("history-export")
     }
     var body: some View {
-        let rows = ConversationSearchResult.results(store.conversations, query: query)
+        let rows = ConversationSearchResult.results(store.conversations, query: query, live: store.isGenerating ? store.chat : nil)
         return NavigationView {
             ScrollView {
                 LazyVStack(spacing: 10) {
