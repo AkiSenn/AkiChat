@@ -183,6 +183,12 @@ struct CharacterDetail: View {
         guard let id = providerID else { return [] }
         return store.models(for: id)
     }
+    private var unavailablePin: String? {
+        guard let current = store.current, current.providerID == providerID,
+              let pin = current.options.modelID, !pin.isEmpty,
+              !availableModels.contains(where: { $0.id == pin }) else { return nil }
+        return pin
+    }
     private var greetings: [String] { [card.fields.firstMessage] + card.fields.alternateGreetings }
     var body: some View {
         ScrollView {
@@ -228,11 +234,16 @@ struct CharacterDetail: View {
             Text("开始角色对话").font(.headline)
             providerPicker
             modelPicker
+            if modelID.isEmpty, let pin = unavailablePin {
+                Text("当前会话固定的模型「\(pin)」不在此服务商的列表中。请手动选择模型，或打开“管理该服务商模型”刷新列表。")
+                    .font(.footnote).foregroundColor(.secondary)
+                    .accessibilityIdentifier("character-model-unavailable")
+            }
             if let id = providerID {
                 GeminiDivider()
                 NavigationLink(destination: ModelsView(providerID: id).environmentObject(store)) {
                     GeminiRowLabel(title: "管理该服务商模型", symbol: "square.stack")
-                }.buttonStyle(PlainButtonStyle())
+                }.buttonStyle(PlainButtonStyle()).accessibilityIdentifier("character-manage-models")
             }
             GeminiDivider()
             greetingPicker
@@ -253,10 +264,15 @@ struct CharacterDetail: View {
         catch { self.error = error.localizedDescription }
     }
     private func initializeSelection() {
-        if providerID == nil { providerID = store.provider?.id ?? store.providers.first?.id }
+        if providerID == nil {
+            // A missing pinned model can leave store.provider nil even when its provider still exists.
+            let preferred = store.current?.providerID ?? store.providers.first?.id
+            providerID = store.providers.first(where: { $0.id == preferred })?.id
+        }
         if !availableModels.contains(where: { $0.id == modelID }) { selectDefaultModel(providerID) }
     }
     private func selectDefaultModel(_ id: UUID?) {
+        guard unavailablePin == nil else { modelID = ""; return }
         let preferred: String?
         if id == store.provider?.id { preferred = store.provider?.modelID }
         else { preferred = store.providers.first(where: { Optional($0.id) == id })?.modelID }

@@ -70,6 +70,14 @@ extension AppStore {
             chat.options.modelID = fixed.id
             chat.options.searchMode = .automatic
         }
+        if args.contains("--ui-character-pending-pin") {
+            // Same names, distinct IDs. Only the first provider lists the imported pin.
+            hub.name = deepSeek.name
+            hub.modelID = hubModel.id
+            hub.displayName = hubModel.name
+            chat.providerID = hub.id
+            chat.options.modelID = flash.id
+        }
         try db.save([deepSeek, hub], key: "providers.v1")
         try db.save([ModelCatalog(id: deepSeek.id, models: [flash, pro]), ModelCatalog(id: hub.id, models: [hubModel, fixed])], key: "catalogs.v2")
         try db.save([chat], key: "conversations.v1")

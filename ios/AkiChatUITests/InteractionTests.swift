@@ -272,6 +272,29 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["联网搜索"].waitForExistence(timeout: 5))
         capture(app, name: "search-panel-actual-button-event")
     }
+    func testCharacterPendingPinKeepsTheCorrectSameNamedProvider() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-fixture", "0", "--ui-characters", "--ui-character-pending-pin"]
+        app.launch()
+        XCTAssertTrue(app.buttons["model-selector"].waitForExistence(timeout: 15))
+        app.buttons["会话抽屉"].tap()
+        app.buttons["character-library"].tap()
+        let role = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "星海旅人")).firstMatch
+        XCTAssertTrue(role.waitForExistence(timeout: 5))
+        role.tap()
+        let hint = app.staticTexts["character-model-unavailable"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertTrue(hint.label.contains("deepseek-flash"))
+        let start = app.buttons["start-character-chat"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled)
+        let manage = app.buttons["character-manage-models"]
+        if !manage.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        manage.tap()
+        XCTAssertTrue(app.buttons["setup-model-deepseek-v4.1-flash"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["setup-model-deepseek-flash"].exists)
+    }
+
     func testCharacterLibraryCreatesLocalGreetingAndKeepsRealModelSelector() {
         let app = XCUIApplication(); app.launchArguments = ["--ui-fixture", "0", "--ui-characters"]; app.launch()
         XCTAssertTrue(app.buttons["model-selector"].waitForExistence(timeout: 15))
