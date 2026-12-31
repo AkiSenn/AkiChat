@@ -319,6 +319,61 @@ final class PerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(store.draft, "next draft")
         XCTAssertEqual(store.provider?.modelID, models[1].id)
     }
+    func testReasoningOnlyRetryRestoresAnswerOnStopFailureAndSwitch() throws {
+        let db = try LocalDatabase(inMemory: true)
+        var p = Provider.deepSeek
+        p.apiKeyReference = UUID().uuidString
+        try KeychainStore.write("mock", reference: p.apiKeyReference)
+        defer { try? KeychainStore.delete(p.apiKeyReference) }
+        try db.save([p], key: "providers.v1")
+        let sender = PerformanceSender()
+        let store = AppStore(database: db, senderFactory: { sender })
+        let other = try XCTUnwrap(store.selectedID)
+        store.setDraft("other draft")
+        store.newConversation()
+        let owner = try XCTUnwrap(store.selectedID)
+        store.setDraft("question")
+        store.send()
+        sender.finish?(.success(ChatSnapshot(content: "saved answer")))
+        let original = store.messages
+        let id = try XCTUnwrap(original.last?.id)
+        let image = Attachment(jpeg: Data([1, 2]), width: 1, height: 1)
+        store.setDraft("next draft")
+        store.addImage(image, to: owner)
+        for outcome in ["stop", "failure", "switch"] {
+            store.regenerate(from: id)
+            sender.update?(ChatSnapshot(reasoning: "preview"))
+            XCTAssertEqual(store.chat.rows.last?.message.reasoning, "preview")
+            XCTAssertEqual(store.exportConversations().first { $0.id == owner }?.messages, original)
+            switch outcome {
+            case "failure":
+                sender.finish?(.failure(URLError(.networkConnectionLost)))
+            case "switch":
+                store.selectConversation(other)
+                sender.update?(ChatSnapshot(content: "late"))
+                sender.finish?(.success(ChatSnapshot(content: "late")))
+                XCTAssertTrue(store.messages.isEmpty)
+                XCTAssertEqual(store.draft, "other draft")
+                XCTAssertTrue(store.draftImages.isEmpty)
+                store.selectConversation(owner)
+            default:
+                store.stop()
+            }
+            XCTAssertFalse(store.isGenerating)
+            XCTAssertEqual(store.messages, original)
+            XCTAssertEqual(store.chat.rows.last?.id, id)
+            XCTAssertEqual(store.chat.rows.last?.message.content, "saved answer")
+            XCTAssertEqual(store.draft, "next draft")
+            XCTAssertEqual(store.draftImages, [image])
+        }
+        store.regenerate(from: id)
+        sender.update?(ChatSnapshot(reasoning: "preview"))
+        sender.update?(ChatSnapshot(content: "replacement", reasoning: "preview"))
+        store.stop()
+        XCTAssertEqual(store.messages.last?.content, "replacement")
+        XCTAssertEqual(store.messages.last?.state, .stopped)
+    }
+
     func testColdStreamCoalescesBeforeFirstRenderAndFinishesWithLatestText() {
         let document = MarkdownDocument()
         let done = expectation(description: "latest Markdown")

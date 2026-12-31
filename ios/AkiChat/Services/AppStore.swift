@@ -623,7 +623,8 @@ final class AppStore: ObservableObject {
     private func awaitingReplacement(_ messages: [Message]) -> Bool {
         guard retryAnswerID != nil else { return false }
         guard let last = messages.last, last.role == .assistant else { return true }
-        return last.content.isEmpty && last.reasoning.isEmpty && last.toolCalls?.isEmpty != false
+        // Reasoning alone is a live preview, not a replacement for the saved answer.
+        return last.content.isEmpty && last.toolCalls?.isEmpty != false
     }
     private func keepPreviousAnswer(after error: Error) {
         if (error as? URLError)?.code != .cancelled {
@@ -635,6 +636,7 @@ final class AppStore: ObservableObject {
             }
         }
         retryAnswerID = nil
+        chat.reconcile(messages)
     }
     private func beginGeneration() {
         guard let p = provider, let c = requestConversation else { return }
@@ -654,7 +656,13 @@ final class AppStore: ObservableObject {
             let run = ChatRun(provider: p, key: key, conversation: c, settings: settings, executor: executor, canSearch: search != nil, searchService: search, searchCount: settings.options.searchCount, senderFactory: senderFactory, update: { [weak self] messages, status in
                 guard let self = self, self.generationID == token else { return }
                 if self.generationStatus != status { self.generationStatus = status }
-                guard !self.awaitingReplacement(messages) else { return }
+                if self.awaitingReplacement(messages) {
+                    if let last = messages.last, last.role == .assistant, last.state == .generating,
+                       !last.reasoning.isEmpty {
+                        self.chat.receive(messages)
+                    }
+                    return
+                }
                 if self.retryAnswerID != nil { self.retryAnswerID = nil }
                 self.chat.receive(messages)
                 if Date().timeIntervalSince(self.lastCheckpoint) >= 2 {
