@@ -410,25 +410,34 @@ final class AppStore: ObservableObject {
         return true
     }
     func deleteModel(_ id: String, providerID: UUID) {
-        guard var c = catalogs.first(where: { $0.id == providerID }), c.models.first(where: { $0.id == id })?.manual == true else { return }
+        guard let pIndex = providers.firstIndex(where: { $0.id == providerID }),
+              var c = catalogs.first(where: { $0.id == providerID }),
+              c.models.first(where: { $0.id == id })?.manual == true else { return }
         deletedModelIDs[providerID, default: []].insert(id)
         c.models.removeAll { $0.id == id }
-        if let pIndex = providers.firstIndex(where: { $0.id == providerID }), providers[pIndex].modelID == id {
+        let previousDefault = providers[pIndex].modelID
+        if previousDefault == id {
             providers[pIndex].modelID = c.models.first?.id ?? ""
             providers[pIndex].displayName = c.models.first?.name ?? ""
         }
-        replaceCatalog(c)
+        let currentDefault = providers[pIndex].modelID
+        let fallback = currentDefault.isEmpty ? c.models.first?.id : currentDefault
         for i in conversations.indices {
             var changed = false
-            if conversations[i].providerID == providerID && conversations[i].options.modelID == id {
-                conversations[i].options.modelID = c.models.first?.id; changed = true
+            let pin = conversations[i].options.modelID
+            if conversations[i].providerID == providerID && (pin ?? previousDefault) == id {
+                // Preserve inheritance for older conversations without a pin.
+                if pin != nil { conversations[i].options.modelID = fallback }
+                conversations[i].options.context.calibration = nil
+                conversations[i].options.hubReasoningEffort = "default"
+                changed = true
             }
             if conversations[i].options.context.summaryProviderID == providerID && conversations[i].options.context.summaryModelID == id {
                 conversations[i].options.context.summaryModelID = nil; changed = true
             }
             if changed { dirtyConversationIDs.insert(conversations[i].id) }
         }
-        resolveProvider(); persist(immediate: true)
+        replaceCatalog(c)
     }
     private func replaceCatalog(_ value: ModelCatalog) {
         deletedModelIDs[value.id]?.subtract(value.models.map(\.id))

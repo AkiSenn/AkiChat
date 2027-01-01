@@ -32,6 +32,41 @@ final class StateOptimizationTests: XCTestCase {
         XCTAssertGreaterThan(store.chat.reconciliationCount, count)
         XCTAssertTrue(store.chat.rows.isEmpty)
     }
+    func testDeletingPinnedModelUsesProviderDefaultAcrossRestart() throws {
+        let db = RecordingDatabase()
+        var p = Provider.deepSeek
+        p.modelID = "B"
+        var removed = ModelRecord(id: "C", name: "C")
+        removed.manual = true
+        let models = [ModelRecord(id: "A", name: "A"), ModelRecord(id: "B", name: "B"), removed]
+        try db.save([p], key: "providers.v1")
+        try db.save([ModelCatalog(id: p.id, models: models)], key: "catalogs.v2")
+        var active = Conversation(providerID: p.id)
+        active.options.modelID = removed.id
+        active.options.context.calibration = 1.7
+        active.options.hubReasoningEffort = "low"
+        var other = Conversation(providerID: p.id)
+        other.options = active.options
+        other.options.modelID = "A"
+        try db.save([active, other], key: "conversations.v1")
+        let store = AppStore(database: db)
+        store.selectConversation(active.id)
+        store.setDraft("draft")
+        store.deleteModel(removed.id, providerID: p.id)
+        XCTAssertEqual(store.provider?.modelID, "B")
+        XCTAssertNil(store.current?.options.context.calibration)
+        XCTAssertEqual(store.current?.options.hubReasoningEffort, "default")
+        flush(store)
+        let restored = AppStore(database: db)
+        restored.selectConversation(other.id)
+        XCTAssertEqual(restored.provider?.modelID, "A")
+        XCTAssertEqual(restored.current?.options.context.calibration, 1.7)
+        XCTAssertEqual(restored.current?.options.hubReasoningEffort, "low")
+        restored.selectConversation(active.id)
+        XCTAssertEqual(restored.current?.options.modelID, "B")
+        XCTAssertEqual(restored.draft, "draft")
+    }
+
     func testListCacheReusesSortAndFiltersAndInvalidates() throws {
         let cache = ModelListCache(), id = UUID()
         var values = (0..<100).map { ModelRecord(id: "model-\($0)", name: "Model \($0)") }
